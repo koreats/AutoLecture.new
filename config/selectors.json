@@ -1,0 +1,105 @@
+{
+  "login": {
+    "kakao_tab": "[rel=\"tab3\"] a",
+    "kakao_tab_panel": "#tab3",
+    "student_id_input": "#idKakao",
+    "birth_date_input": "#birthKakao",
+    "privacy_agreement_checkbox": "#ex_chk03",
+    "login_button": "#loginBtnKakao",
+    "visible_form": "#tab3 form",
+    "submit_form": "#frmLoginKakao",
+    "_note": "Validated in headed session."
+  },
+  "kakao_modal": {
+    "modal": "#kakaoCert",
+    "auth_complete_button": "#kakaoLoginTransBtn",
+    "_note": "Validated in headed session."
+  },
+  "portal_home": {
+    "main_nav": "#appListArea .menu_bar",
+    "user_info": "#appListArea .user_layer .top_inner",
+    "_note": "main_nav=#appListArea .menu_bar; user_info=#appListArea .user_layer .top_inner"
+  },
+  "lms": {
+    "subject_list": ".contBox[data-cose-cd]",
+    "subject_link": ".contBox[data-cose-cd] .btnMoveSubjNtbd",
+    "subject_link_button": ".btnMoveSubjNtbd",
+    "completion_badge": ".contBox[data-cose-cd] .attndnce p",
+    "_note": "Validated from LMS dashboard course cards on /dashBoard/std."
+  },
+  "lecture_list": {
+    "lecture_room_menu": "#subjMainMenu a[href=\"/atnlcSubj/lectRoom\"]",
+    "week_item": ".subjectCont .weekNo",
+    "week_link": ".subjectCont .weekNo .weekInfo[data-week-no]",
+    "week_open_link": ".subjectCont .weekNo .weekInfo.open[data-week-no]",
+    "week_status": ".subjectCont .weekNo .state",
+    "week_row": ".subjectCont .weekNo.on",
+    "lecture_item": ".videoInfo .progress",
+    "lecture_link": ".videoInfo .progress .btnVideo[data-lect-no]",
+    "lecture_button": ".btnVideo[data-lect-no]",
+    "lecture_title": ".videoInfo .progress strong",
+    "status_badge": ".videoInfo .progress .percent",
+    "progress_fill": ".videoInfo .progress .progressbar span",
+    "start_time": ".videoInfo .progress .startTime",
+    "end_time": ".videoInfo .progress .endTime",
+    "_note": "대시보드(/dashBoard/std)에서 과목 진입 후 기본 랜딩이 과목공지일 수 있어 '#subjMainMenu a[href=\"/atnlcSubj/lectRoom\"]' 탭을 통해 강의보기로 이동한다. 실제 과목 강의실(/atnlcSubj/lectRoom)에서 현재 주차는 '.subjectCont .weekNo.on', 강의 버튼은 '.videoInfo .progress .btnVideo[data-lect-no]', 상태 표시는 '.videoInfo .progress .percent'로 확인됨."
+  },
+  "player": {
+    "player_container": "#cndIfram",
+    "video_element": "#video-player_html5_api",
+    "audio_element": "",
+    "play_button": "button.vjs-big-play-button",
+    "progress_bar": "div.vjs-progress-control.vjs-control",
+    "time_indicator": "span.vjs-current-time-display",
+    "speed_control": "button.vjs-playback-rate.vjs-menu-button.vjs-menu-button-popup",
+    "_note": "플레이어는 #cndIfram iframe 내부에 위치; HTML5 video 요소 확인; 전체 frame 검사에서 audio 요소 없음; media request 검사에서 mp3 또는 audio-only 요청 없음"
+  },
+  "syllabus": {
+    "menu_tab": ".moveAtnlcApe, #subjSubMenu a[href=\"/atnlcSubj/atnlcApe/list\"]",
+    "lecture_table": "div.colTable.attend table",
+    "lecture_row": "div.colTable.attend tbody tr.weekAll, div.colTable.attend tbody tr.week",
+    "audio_download_btn": "button.btnDwnld[data-media-type='mp3']",
+    "week_column": "td[rowspan]:first-child",
+    "lecture_title_column": "td.tdTit",
+    "_note": "실사 결과 수강일람 URL은 /atnlcSubj/atnlcApe/list. 강의보기 화면의 .moveAtnlcApe 버튼 또는 #subjSubMenu 링크로 진입 가능. 행은 tr.weekAll/tr.week이며 data-week-no, data-lect-no 속성을 가진다. MP3 버튼 클릭 시 /atnlcSubj/atnlcApe/lectDwnldMP3 로 form-urlencoded POST(wkendCd, lectNo, cloudPathNm, fileNm, extnNm=mp3) 요청이 발생한다."
+  },
+  "materials": {
+    "menu_tab": ".moveLectRecsroom, #subjMainMenu a[data-prgm-id=\"LRN_LM_S_020\"], #subjSubMenu a[href=\"/atnlcSubj/lectRecsroom/list\"], #subjMainMenu a[href=\"/atnlcSubj/lectRecsroom/list\"], a[data-prgm-id=\"LRN_LM_S_020\"]",
+    "list_table": "div.colTable table",
+    "list_row": "div.colTable table tbody tr",
+    "title_cell": "td.tdTit, td:nth-of-type(2)",
+    "title_link": "td.tdTit a, td.tdTit button, td:nth-of-type(2) a, td:nth-of-type(2) button",
+    "download_cell": "td:nth-of-type(3)",
+    "download_button": "button.btnFile, button.btnDown, button, a.btnFile, a.btnDown, a[href*='file'], a[href*='dwn']",
+    "date_cell": "td:nth-of-type(5), td.mTit:nth-of-type(2)",
+    "detail_title": ".detailTable table th.detailTit",
+    "detail_meta_cells": ".detailTable table thead th",
+    "detail_content": "#readCont",
+    "detail_file_rows": ".detailTable table tbody tr.trFile",
+    "detail_file_link": "a",
+    "detail_file_button": "button.btnFile, button",
+    "detail_list_button": "#btnList",
+    "_note": "강의자료실 메뉴 URL은 /atnlcSubj/lectRecsroom/list로 확인됨. 실제 목록 구조는 공지/자료실 계열 colTable 패턴을 우선 사용하고, live smoke에서 필요 시 보정한다."
+  },
+  "notice": {
+    "notice_menu": "#subjMainMenu a[href=\"/atnlcSubj/subjNtbd/list\"]",
+    "notice_list": "div#container > div.contents > div.contWrap > div.cont > div.tabWrap.tabFunc.v3 > div.tabBox > div:nth-of-type(1) > div.colTable > table > tbody",
+    "notice_row": "div#container > div.contents > div.contWrap > div.cont > div.tabWrap.tabFunc.v3 > div.tabBox > div:nth-of-type(1) > div.colTable > table > tbody > tr",
+    "notice_title_cell": "td.tdTit.btnView",
+    "notice_title_link": "td.tdTit.btnView > a.tit",
+    "notice_attachment_cell": "td:nth-of-type(3)",
+    "notice_attachment_button": "td:nth-of-type(3) button.btnFile, td:nth-of-type(3) button",
+    "notice_author_cell": "td:nth-of-type(4)",
+    "notice_date": "td:nth-of-type(5), td.mTit:nth-of-type(2)",
+    "detail_title": ".detailTable table th.detailTit",
+    "detail_meta_cells": ".detailTable table thead th",
+    "detail_content": "#readCont",
+    "detail_attachment_rows": ".detailTable table tbody tr.trFile",
+    "detail_attachment_link": "a",
+    "detail_attachment_button": "button.btnFile, button",
+    "detail_attachment_links": ".detailTable table tbody tr.trFile a",
+    "detail_list_button": "#btnList",
+    "pagination": "",
+    "_note": "과목 공지 table 구조 확인. 현재 목록 10건, hidden page=1, pageSize=10, DOM 기준 페이지네이션 미노출."
+  }
+}

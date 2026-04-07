@@ -1,0 +1,25 @@
+{
+  "name": "autolecture",
+  "version": "0.1.0",
+  "description": "KCU online lecture automation investigation and local orchestration project",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "integrity:check": "node scripts/scheduler_integrity.js check",
+    "integrity:snapshot": "node scripts/scheduler_integrity.js snapshot",
+    "investigate": "node scripts/investigate_site.js",
+    "test:config": "node tests/validate_config.js",
+    "launchd:install": "zsh scripts/install_launchagent.sh",
+    "login": "node scripts/login.js",
+    "orchestrator": "node modules/orchestrator.js",
+    "orchestrator:dry-run": "node modules/orchestrator.js --dry-run=true",
+    "schedule": "node modules/orchestrator.js --schedule=true"
+  },
+  "dependencies": {
+    "@notionhq/client": "^5.12.0",
+    "docx": "^9.6.1",
+    "googleapis": "^157.0.0",
+    "node-telegram-bot-api": "^0.67.0",
+    "playwright": "^1.54.2"
+  }
+}
