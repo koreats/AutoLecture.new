@@ -558,6 +558,9 @@ async function collectLectureFiles(rootDir, weekNo, extension) {
 
 async function generateAndUploadNotes(weekNo, options = {}) {
   const dryRun = options.dryRun === true;
+  const stageTimeoutMs = Number(options.stageTimeoutMs || settings.llm?.notes_stage_timeout_ms || 1800000);
+  const noteGenerationTimeoutMs = Number(options.noteGenerationTimeoutMs || settings.llm?.note_generation_timeout_ms || 180000);
+  const notionUploadTimeoutMs = Number(options.notionUploadTimeoutMs || settings.notion?.note_upload_timeout_ms || 120000);
   if (dryRun) {
     const allNotesUrl = notionPageUrl(settings.notion?.notes_root_page_id);
     const uploadResults = [];
@@ -605,17 +608,79 @@ async function generateAndUploadNotes(weekNo, options = {}) {
   }
 
   const transcriptFiles = await collectLectureFiles(transcriptRoot, weekNo, ".json");
+  const stageDeadlineAt = Date.now() + stageTimeoutMs;
+  const priorUploadLog = await readJsonOrFallback(notionUploadLogPath(weekNo), { results: [] });
+  const priorSuccessfulUploads = new Map(
+    (priorUploadLog.results || [])
+      .filter((entry) => entry.ok !== false && entry.subject_id && entry.lecture_no && entry.lecture_page_url)
+      .map((entry) => [buildLectureKey(entry.subject_id, entry.lecture_no), entry])
+  );
   const subjectBuckets = new Map();
   let successCount = 0;
   const failures = [];
   const uploadResults = [];
 
-  for (const transcriptPath of transcriptFiles) {
+  for (let index = 0; index < transcriptFiles.length; index += 1) {
+    const transcriptPath = transcriptFiles[index];
+    if (Date.now() > stageDeadlineAt) {
+      for (const pendingTranscriptPath of transcriptFiles.slice(index)) {
+        failures.push({ transcriptPath: pendingTranscriptPath, error: `Notes stage timed out after ${stageTimeoutMs}ms` });
+        uploadResults.push({ ok: false, transcript_path: pendingTranscriptPath, error: `Notes stage timed out after ${stageTimeoutMs}ms` });
+      }
+      break;
+    }
+
     const relative = path.relative(transcriptRoot, transcriptPath).replace(/\.json$/, ".md");
     const outputPath = path.join(notesRoot, relative);
+    const transcriptMatch = transcriptPath.match(/data\/transcripts\/(subj_\d+)\/w\d+\/lec(\d+)\.json$/);
+    const cachedSubjectId = transcriptMatch?.[1] || null;
+    const cachedLectureNo = transcriptMatch?.[2] ? Number(transcriptMatch[2]) : null;
+    const cachedUpload = cachedSubjectId && cachedLectureNo
+      ? priorSuccessfulUploads.get(buildLectureKey(cachedSubjectId, cachedLectureNo))
+      : null;
+
+    if (cachedUpload) {
+      const existingMarkdown = await fs.readFile(outputPath, "utf8").catch(() => null);
+      const subject = settings.subjects.find((entry) => entry.id === cachedSubjectId);
+      if (existingMarkdown && validateMarkdown(existingMarkdown).ok && subject) {
+        if (!subjectBuckets.has(cachedSubjectId)) {
+          subjectBuckets.set(cachedSubjectId, {
+            subject,
+            lectures: [],
+            weekPageUrl: cachedUpload.week_page_url || notionPageUrl(settings.notion?.notes_root_page_id)
+          });
+        }
+        const bucket = subjectBuckets.get(cachedSubjectId);
+        bucket.weekPageUrl = cachedUpload.week_page_url || bucket.weekPageUrl;
+        bucket.lectures.push({
+          metadata: {
+            subject: cachedSubjectId,
+            lecture: cachedLectureNo
+          },
+          lectureTitle: cachedUpload.lecture_title || `${weekNo}주차 ${cachedLectureNo}강`,
+          lectureTopic: cachedUpload.lecture_title || `${weekNo}주차 ${cachedLectureNo}강`,
+          characterCount: existingMarkdown.length,
+          lecturePageUrl: cachedUpload.lecture_page_url,
+          outputPath
+        });
+        uploadResults.push({
+          ...cachedUpload,
+          ok: true,
+          note_path: outputPath,
+          skipped_upload: true
+        });
+        successCount += 1;
+        continue;
+      }
+    }
 
     try {
-      const result = await generateLectureNote({ transcriptPath, outputPath });
+      const remainingStageMs = stageDeadlineAt - Date.now();
+      const result = await generateLectureNote({
+        transcriptPath,
+        outputPath,
+        timeoutMs: Math.max(1000, Math.min(noteGenerationTimeoutMs, remainingStageMs))
+      });
       const subject = settings.subjects.find((entry) => entry.id === result.metadata.subject);
       if (!subjectBuckets.has(result.metadata.subject)) {
         subjectBuckets.set(result.metadata.subject, {
@@ -629,14 +694,15 @@ async function generateAndUploadNotes(weekNo, options = {}) {
 
       if (!dryRun) {
         const markdownContent = await fs.readFile(outputPath, "utf8");
-        const upload = await uploadNoteHierarchy({
+        const upload = await withTimeout(uploadNoteHierarchy({
           subjectName: subject.name,
           weekNo,
           lectureNo: result.metadata.lecture,
           markdownContent,
           lectureTitle: result.lectureTopic,
-          charCount: result.characterCount
-        });
+          charCount: result.characterCount,
+          timeoutMs: notionUploadTimeoutMs
+        }), notionUploadTimeoutMs + 1000, `Notion upload timed out after ${notionUploadTimeoutMs}ms`);
         bucket.weekPageUrl = upload.weekPage.url;
         uploadResults.push({
           ok: true,
@@ -700,6 +766,12 @@ async function generateAndUploadNotes(weekNo, options = {}) {
     failures,
     notesUrl: allNotesUrl,
     uploadResults,
+    stageTimedOut: Date.now() > stageDeadlineAt,
+    timeouts: {
+      stageTimeoutMs,
+      noteGenerationTimeoutMs,
+      notionUploadTimeoutMs
+    },
     bySubject: [...subjectBuckets.values()].map((bucket) => ({
       subjectId: bucket.subject.id,
       subjectName: bucket.subject.name,
@@ -815,6 +887,17 @@ function buildChecklistLabel(valid, expected, extras = null) {
 
 function buildLectureKey(subjectId, lectureNo) {
   return `${subjectId || "unknown"}:${Number(lectureNo || 0)}`;
+}
+
+function withTimeout(promise, timeoutMs, message) {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return promise;
+  }
+  let timeoutId;
+  const timeoutPromise = new Promise((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timeoutId));
 }
 
 function formatLectureFailureLabel(failure) {
@@ -1572,7 +1655,12 @@ async function runOrchestrator(options = {}) {
       stageLabel: "강의노트 생성/업로드",
       weekNo,
       dryRun,
-      runner: async () => generateAndUploadNotes(weekNo, { dryRun }),
+      runner: async () => generateAndUploadNotes(weekNo, {
+        dryRun,
+        stageTimeoutMs: settings.llm?.notes_stage_timeout_ms || 1800000,
+        noteGenerationTimeoutMs: settings.llm?.note_generation_timeout_ms || 180000,
+        notionUploadTimeoutMs: settings.notion?.note_upload_timeout_ms || 120000
+      }),
       fallback: (error) => ({
         successCount: 0,
         failureCount: expectedLectureCount,

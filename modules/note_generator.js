@@ -67,7 +67,8 @@ function extractJsonBlock(text) {
   throw new Error("Could not extract JSON from OpenClaw response");
 }
 
-async function callOpenClaw(prompt, sessionId) {
+async function callOpenClaw(prompt, sessionId, options = {}) {
+  const timeoutMs = Number(options.timeoutMs || 600000);
   let lastError = null;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
@@ -83,7 +84,7 @@ async function callOpenClaw(prompt, sessionId) {
       ], {
         cwd: projectRoot,
         maxBuffer: 20 * 1024 * 1024,
-        timeout: 600000
+        timeout: timeoutMs
       });
 
       const startIndex = stdout.indexOf("{");
@@ -466,7 +467,16 @@ async function loadTemplate() {
   return fs.readFile(notePromptPath, "utf8");
 }
 
-async function generateLectureNote({ transcriptPath, outputPath }) {
+async function generateLectureNote({ transcriptPath, outputPath, timeoutMs }) {
+  const generationTimeoutMs = Number(timeoutMs || settings.llm?.note_generation_timeout_ms || 180000);
+  const deadlineAt = Date.now() + generationTimeoutMs;
+  const remainingTime = () => {
+    const remaining = deadlineAt - Date.now();
+    if (remaining <= 0) {
+      throw new Error(`Note generation timed out after ${generationTimeoutMs}ms`);
+    }
+    return remaining;
+  };
   const transcript = await loadTranscript(transcriptPath);
   const template = await loadTemplate();
   const metadata = transcript.metadata || {};
@@ -479,7 +489,9 @@ async function generateLectureNote({ transcriptPath, outputPath }) {
   const baseSessionId = `autolecture-note:${metadata.subject}:w${metadata.week}:l${metadata.lecture}`;
 
   const structurePrompt = buildStructurePrompt(metadata, subjectContext, preprocessed);
-  const structureReply = await callOpenClaw(`${structurePrompt}\n\nJSON만 출력해라.`, `${baseSessionId}:structure`);
+  const structureReply = await callOpenClaw(`${structurePrompt}\n\nJSON만 출력해라.`, `${baseSessionId}:structure`, {
+    timeoutMs: remainingTime()
+  });
   const structure = JSON.parse(extractJsonBlock(structureReply));
 
   let lastIssues = [];
@@ -487,7 +499,9 @@ async function generateLectureNote({ transcriptPath, outputPath }) {
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const extraInstruction = lastIssues.length ? `이전 결과의 문제를 수정해라: ${lastIssues.join(", ")}` : "";
     const notePrompt = buildNotePrompt(template, metadata, subjectContext, structure, preprocessed, extraInstruction);
-    const reply = await callOpenClaw(notePrompt, `${baseSessionId}:note:${attempt}`);
+    const reply = await callOpenClaw(notePrompt, `${baseSessionId}:note:${attempt}`, {
+      timeoutMs: remainingTime()
+    });
     markdown = postProcessMarkdown(reply, metadata, subjectContext);
     const validation = validateMarkdown(markdown);
     if (validation.ok) {

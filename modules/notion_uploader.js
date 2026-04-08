@@ -6,10 +6,42 @@ const { Client } = require("@notionhq/client");
 const settings = require(path.join(__dirname, "..", "config", "settings.json"));
 const projectRoot = path.resolve(__dirname, "..");
 const telegramSendLogPath = path.join(projectRoot, "data", "logs", "telegram_sends.jsonl");
+const DEFAULT_NOTION_TIMEOUT_MS = Number(settings.notion?.request_timeout_ms || 120000);
+const DEFAULT_NOTION_REQUEST_INTERVAL_MS = Number(settings.notion?.request_interval_ms || 350);
 
 const notion = new Client({
-  auth: settings.notion?.integration_token
+  auth: settings.notion?.integration_token,
+  timeoutMs: DEFAULT_NOTION_TIMEOUT_MS,
+  retry: {
+    maxRetries: Number(settings.notion?.max_retries || 2),
+    initialRetryDelayMs: Number(settings.notion?.initial_retry_delay_ms || 1000),
+    maxRetryDelayMs: Number(settings.notion?.max_retry_delay_ms || 60000)
+  }
 });
+
+function ensureDeadline(deadlineAt, label = "Notion upload") {
+  if (!deadlineAt) {
+    return;
+  }
+  if (Date.now() > deadlineAt) {
+    throw new Error(`${label} timed out`);
+  }
+}
+
+async function waitForRequestInterval() {
+  if (DEFAULT_NOTION_REQUEST_INTERVAL_MS <= 0) {
+    return;
+  }
+  await new Promise((resolve) => setTimeout(resolve, DEFAULT_NOTION_REQUEST_INTERVAL_MS));
+}
+
+async function notionRequest(label, handler, options = {}) {
+  ensureDeadline(options.deadlineAt, label);
+  const result = await handler();
+  await waitForRequestInterval();
+  ensureDeadline(options.deadlineAt, label);
+  return result;
+}
 
 function getRootPageId() {
   const pageId = settings.notion?.notes_root_page_id;
@@ -80,16 +112,16 @@ async function sendNotionUploadCompleteTelegram(message, options = {}) {
   return result;
 }
 
-async function listAllChildren(blockId) {
+async function listAllChildren(blockId, options = {}) {
   const results = [];
   let cursor;
 
   do {
-    const response = await notion.blocks.children.list({
+    const response = await notionRequest("Notion block children list", () => notion.blocks.children.list({
       block_id: blockId,
       start_cursor: cursor,
       page_size: 100
-    });
+    }), options);
     results.push(...response.results);
     cursor = response.has_more ? response.next_cursor : undefined;
   } while (cursor);
@@ -97,15 +129,15 @@ async function listAllChildren(blockId) {
   return results;
 }
 
-async function findChildPageByTitle(parentPageId, title) {
-  const children = await listAllChildren(parentPageId);
+async function findChildPageByTitle(parentPageId, title, options = {}) {
+  const children = await listAllChildren(parentPageId, options);
   return children.find((child) => child.type === "child_page" && child.child_page?.title === title) || null;
 }
 
-async function ensureChildPage(parentPageId, title) {
-  const existing = await findChildPageByTitle(parentPageId, title);
+async function ensureChildPage(parentPageId, title, options = {}) {
+  const existing = await findChildPageByTitle(parentPageId, title, options);
   if (existing) {
-    const page = await notion.pages.retrieve({ page_id: existing.id });
+    const page = await notionRequest("Notion page retrieve", () => notion.pages.retrieve({ page_id: existing.id }), options);
     return {
       id: existing.id,
       url: page.url || null,
@@ -114,12 +146,12 @@ async function ensureChildPage(parentPageId, title) {
     };
   }
 
-  const page = await notion.pages.create({
+  const page = await notionRequest("Notion page create", () => notion.pages.create({
     parent: {
       page_id: parentPageId
     },
     properties: toTitleProperty(title)
-  });
+  }), options);
 
   return {
     id: page.id,
@@ -129,15 +161,15 @@ async function ensureChildPage(parentPageId, title) {
   };
 }
 
-async function archiveAllChildren(pageId) {
-  const children = await listAllChildren(pageId);
+async function archiveAllChildren(pageId, options = {}) {
+  const children = await listAllChildren(pageId, options);
   for (const child of children) {
-    await notion.blocks.delete({ block_id: child.id });
+    await notionRequest("Notion block delete", () => notion.blocks.delete({ block_id: child.id }), options);
   }
 }
 
-async function findToggleBlockByTitle(parentBlockId, title) {
-  const children = await listAllChildren(parentBlockId);
+async function findToggleBlockByTitle(parentBlockId, title, options = {}) {
+  const children = await listAllChildren(parentBlockId, options);
   return children.find((child) => {
     if (child.type !== "toggle") {
       return false;
@@ -148,8 +180,8 @@ async function findToggleBlockByTitle(parentBlockId, title) {
   }) || null;
 }
 
-async function ensureToggleBlock(parentBlockId, title) {
-  const existing = await findToggleBlockByTitle(parentBlockId, title);
+async function ensureToggleBlock(parentBlockId, title, options = {}) {
+  const existing = await findToggleBlockByTitle(parentBlockId, title, options);
   if (existing) {
     return {
       id: existing.id,
@@ -158,7 +190,7 @@ async function ensureToggleBlock(parentBlockId, title) {
     };
   }
 
-  const response = await notion.blocks.children.append({
+  const response = await notionRequest("Notion toggle append", () => notion.blocks.children.append({
     block_id: parentBlockId,
     children: [
       {
@@ -170,7 +202,7 @@ async function ensureToggleBlock(parentBlockId, title) {
         }
       }
     ]
-  });
+  }), options);
 
   const block = response.results[0];
   return {
@@ -180,8 +212,8 @@ async function ensureToggleBlock(parentBlockId, title) {
   };
 }
 
-async function getPageUrl(pageId) {
-  const page = await notion.pages.retrieve({ page_id: pageId });
+async function getPageUrl(pageId, options = {}) {
+  const page = await notionRequest("Notion page retrieve", () => notion.pages.retrieve({ page_id: pageId }), options);
   return page.url || null;
 }
 
@@ -393,12 +425,12 @@ function markdownToBlocks(markdown) {
   return blocks;
 }
 
-async function appendBlocks(pageId, blocks) {
+async function appendBlocks(pageId, blocks, options = {}) {
   for (const group of chunk(blocks, 100)) {
-    await notion.blocks.children.append({
+    await notionRequest("Notion block append", () => notion.blocks.children.append({
       block_id: pageId,
       children: group
-    });
+    }), options);
   }
 }
 
@@ -410,24 +442,24 @@ async function appendSingleBlock(pageId, block) {
   return response.results[0];
 }
 
-async function ensureSubjectPage(subjectName) {
-  return ensureChildPage(getRootPageId(), subjectName);
+async function ensureSubjectPage(subjectName, options = {}) {
+  return ensureChildPage(getRootPageId(), subjectName, options);
 }
 
-async function ensureNoticeSubjectToggle(subjectName) {
-  return ensureToggleBlock(getNoticesRootPageId(), subjectName);
+async function ensureNoticeSubjectToggle(subjectName, options = {}) {
+  return ensureToggleBlock(getNoticesRootPageId(), subjectName, options);
 }
 
-async function ensureWeekPage(subjectPageId, weekNo) {
-  return ensureChildPage(subjectPageId, `${Number(weekNo)}주차`);
+async function ensureWeekPage(subjectPageId, weekNo, options = {}) {
+  return ensureChildPage(subjectPageId, `${Number(weekNo)}주차`, options);
 }
 
-async function uploadLectureNote(weekPageId, lectureNo, markdownContent) {
+async function uploadLectureNote(weekPageId, lectureNo, markdownContent, options = {}) {
   const pageTitle = `${Number(lectureNo)}강`;
-  const lecturePage = await ensureChildPage(weekPageId, pageTitle);
+  const lecturePage = await ensureChildPage(weekPageId, pageTitle, options);
   const blocks = markdownToBlocks(markdownContent);
-  await archiveAllChildren(lecturePage.id);
-  await appendBlocks(lecturePage.id, blocks);
+  await archiveAllChildren(lecturePage.id, options);
+  await appendBlocks(lecturePage.id, blocks, options);
   return {
     ...lecturePage,
     blockCount: blocks.length,
@@ -475,10 +507,12 @@ function createAttachmentBlocks(notice) {
   return blocks;
 }
 
-async function uploadNoteHierarchy({ subjectName, weekNo, lectureNo, markdownContent, lectureTitle = null, charCount = null }) {
-  const subjectPage = await ensureSubjectPage(subjectName);
-  const weekPage = await ensureWeekPage(subjectPage.id, weekNo);
-  const lecturePage = await uploadLectureNote(weekPage.id, lectureNo, markdownContent);
+async function uploadNoteHierarchy({ subjectName, weekNo, lectureNo, markdownContent, lectureTitle = null, charCount = null, timeoutMs = DEFAULT_NOTION_TIMEOUT_MS }) {
+  const deadlineAt = Date.now() + Number(timeoutMs || DEFAULT_NOTION_TIMEOUT_MS);
+  const requestOptions = { deadlineAt };
+  const subjectPage = await ensureSubjectPage(subjectName, requestOptions);
+  const weekPage = await ensureWeekPage(subjectPage.id, weekNo, requestOptions);
+  const lecturePage = await uploadLectureNote(weekPage.id, lectureNo, markdownContent, requestOptions);
   return {
     subjectPage,
     weekPage,
