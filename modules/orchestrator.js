@@ -1701,20 +1701,6 @@ async function runOrchestrator(options = {}) {
       })
     });
 
-    const cleanupResult = await runOptionalStage({
-      stage: "cleanup",
-      stageLabel: "파일 정리",
-      weekNo,
-      dryRun,
-      runner: async () => cleanupWeekArtifacts({ weekNo, noteResult, dryRun }),
-      fallback: (error) => ({
-        summary: `파일 정리 실패: ${error.message}`,
-        deleted_audio_count: 0,
-        kept_audio_count: 0,
-        deleted_temp_dir_count: 0
-      })
-    });
-
     if (noticeResult.ok !== false) {
       await telegram.send(buildCalendarRegistrationTelegramMessage({
         total: noticeResult.newNoticeCount,
@@ -1734,6 +1720,20 @@ async function runOrchestrator(options = {}) {
       ? { expected: expectedLectureCount, verified: expectedLectureCount, ok: true }
       : await verifyNotionUpload(weekNo, expectedLectureCount);
     await logStage("verify", "completed", { playbackVerified, audioVerified, transcriptVerified, noteVerified, notionVerified });
+
+    const cleanupResult = await runOptionalStage({
+      stage: "cleanup",
+      stageLabel: "파일 정리",
+      weekNo,
+      dryRun,
+      runner: async () => cleanupWeekArtifacts({ weekNo, noteResult, dryRun }),
+      fallback: (error) => ({
+        summary: `파일 정리 실패: ${error.message}`,
+        deleted_audio_count: 0,
+        kept_audio_count: 0,
+        deleted_temp_dir_count: 0
+      })
+    });
 
     const endedAt = new Date();
     const lectureFailures = filterResolvedPlaybackFailures([
