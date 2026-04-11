@@ -1463,7 +1463,7 @@ function buildWeeklyReportMarkdown(reportData) {
     `- Playback 레인: ${laneTiming.playbackMs}ms (${formatDuration(laneTiming.playbackMs)})`,
     `- Worker 레인: ${laneTiming.workerMs}ms (${formatDuration(laneTiming.workerMs)})`,
     `- 병렬 겹침: ${laneTiming.overlapMs}ms`,
-    "- Worker 작업 순서: download → notices → materials",
+    "- Worker 작업 순서: download → whisper → notes → notices → materials",
     "- 인증 방식: playback: 직접 로그인, worker: auth_coordinator 대기",
     "",
     "### 오류 및 복구",
@@ -1656,6 +1656,13 @@ async function runOrchestrator(options = {}) {
       expectedLectureCount,
       runPlaybackFn: runPlayback,
       runDownloadFn: (opts) => runDownloadBatch(opts),
+      runWhisperFn: (opts) => runWhisperStage(opts.weekNo, dryRun),
+      runNotesFn: (opts) => generateAndUploadNotes(opts.weekNo, {
+        dryRun,
+        stageTimeoutMs: settings.llm?.notes_stage_timeout_ms || 1800000,
+        noteGenerationTimeoutMs: settings.llm?.note_generation_timeout_ms || 180000,
+        notionUploadTimeoutMs: settings.notion?.note_upload_timeout_ms || 120000
+      }),
       runNoticesFn: (opts) => runNoticeCollection(opts),
       runMaterialsFn: (opts) => runMaterialCollection(opts),
       logStageFn: logStage,
@@ -1668,6 +1675,8 @@ async function runOrchestrator(options = {}) {
     await logStage("parallel-lanes", "completed", {
       playback_ok: laneResult.playbackResult.ok !== false,
       worker_download_ok: laneResult.workerResults.download?.ok !== false,
+      worker_whisper_ok: laneResult.workerResults.whisper?.ok !== false,
+      worker_notes_ok: laneResult.workerResults.notes?.ok !== false,
       worker_notices_ok: laneResult.workerResults.notices?.ok !== false,
       worker_materials_ok: laneResult.workerResults.materials?.ok !== false,
       total_ms: laneResult.laneTimings.total_ms
@@ -1682,57 +1691,23 @@ async function runOrchestrator(options = {}) {
       results: [],
       failures: []
     };
+    const whisperResult = workerResults.whisper || {
+      ok: false,
+      file_count: 0,
+      saved_count: 0,
+      summary_path: null
+    };
+    const noteResult = workerResults.notes || {
+      ok: false,
+      successCount: 0,
+      failureCount: expectedLectureCount,
+      failures: [],
+      notesUrl: null,
+      uploadResults: [],
+      bySubject: []
+    };
     const noticeResult = workerResults.notices || { ok: false, newNoticeCount: 0 };
     const materialResult = workerResults.materials || { ok: false, newMaterialCount: 0 };
-
-    const whisperResult = await runOptionalStage({
-      stage: "whisper",
-      stageLabel: "Whisper 전사",
-      weekNo,
-      dryRun,
-      logPayload: { lane: "post" },
-      runner: async () => {
-        if (playbackResult.ok === false) {
-          throw new Error("Playback lane failed; skipping Whisper stage");
-        }
-        return runWhisperStage(weekNo, dryRun);
-      },
-      fallback: () => ({
-        file_count: 0,
-        saved_count: 0,
-        summary_path: path.join(logsDir, `whisper_week${String(weekNo).padStart(2, "0")}_batch.jsonl`)
-      })
-    });
-
-    const noteResult = await runOptionalStage({
-      stage: "notes",
-      stageLabel: "강의노트 생성/업로드",
-      weekNo,
-      dryRun,
-      logPayload: { lane: "post" },
-      runner: async () => {
-        if (playbackResult.ok === false) {
-          throw new Error("Playback lane failed; skipping note generation");
-        }
-        if (whisperResult.ok === false) {
-          throw new Error("Whisper stage failed; skipping note generation");
-        }
-        return generateAndUploadNotes(weekNo, {
-          dryRun,
-          stageTimeoutMs: settings.llm?.notes_stage_timeout_ms || 1800000,
-          noteGenerationTimeoutMs: settings.llm?.note_generation_timeout_ms || 180000,
-          notionUploadTimeoutMs: settings.notion?.note_upload_timeout_ms || 120000
-        });
-      },
-      fallback: (error) => ({
-        successCount: 0,
-        failureCount: expectedLectureCount,
-        failures: [{ error: error.message }],
-        notesUrl: null,
-        uploadResults: [],
-        bySubject: []
-      })
-    });
 
     if (noticeResult.ok !== false) {
       await telegram.send(buildCalendarRegistrationTelegramMessage({

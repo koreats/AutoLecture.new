@@ -32,6 +32,8 @@ function createBaseParams(overrides = {}) {
       runLogPath: null
     }),
     runDownloadFn: async () => ({ ok: true, success_count: 6, failure_count: 0, results: [], failures: [] }),
+    runWhisperFn: async () => ({ ok: true, file_count: 6, saved_count: 6 }),
+    runNotesFn: async () => ({ ok: true, successCount: 6, failureCount: 0, failures: [], notesUrl: null, uploadResults: [], bySubject: [] }),
     runNoticesFn: async () => ({ ok: true, newNoticeCount: 0, importantCount: 0, noticesPageUrl: null, calendarSummary: [], calendarResults: [] }),
     runMaterialsFn: async () => ({ ok: true, newMaterialCount: 0, indexedCount: 0, driveUploadedCount: 0, materialsPageUrl: null, collected: [] }),
     logStageFn: async () => {},
@@ -86,6 +88,18 @@ test("worker lane tasks execute sequentially", { concurrency: false }, async () 
       order.push("download:end");
       return { ok: true, success_count: 6, failure_count: 0, results: [], failures: [] };
     },
+    runWhisperFn: async () => {
+      order.push("whisper:start");
+      await sleep(20);
+      order.push("whisper:end");
+      return { ok: true, file_count: 6, saved_count: 6 };
+    },
+    runNotesFn: async () => {
+      order.push("notes:start");
+      await sleep(20);
+      order.push("notes:end");
+      return { ok: true, successCount: 6, failureCount: 0, failures: [], notesUrl: null, uploadResults: [], bySubject: [] };
+    },
     runNoticesFn: async () => {
       order.push("notices:start");
       await sleep(20);
@@ -105,6 +119,10 @@ test("worker lane tasks execute sequentially", { concurrency: false }, async () 
   assert.deepEqual(order, [
     "download:start",
     "download:end",
+    "whisper:start",
+    "whisper:end",
+    "notes:start",
+    "notes:end",
     "notices:start",
     "notices:end",
     "materials:start",
@@ -171,6 +189,112 @@ test("worker task failure does not stop later worker tasks", { concurrency: fals
   assert.equal(result.workerResults.download.error, "download failed");
   assert.equal(result.workerResults.notices.ok, true);
   assert.equal(result.workerResults.materials.ok, true);
+});
+
+test("whisper runs after download in worker lane", { concurrency: false }, async () => {
+  const scheduler = loadFreshScheduler();
+  const order = [];
+
+  const params = createBaseParams({
+    runDownloadFn: async () => {
+      order.push("download:start");
+      await sleep(10);
+      order.push("download:end");
+      return { ok: true, success_count: 6, failure_count: 0, results: [], failures: [] };
+    },
+    runWhisperFn: async () => {
+      order.push("whisper:start");
+      await sleep(10);
+      order.push("whisper:end");
+      return { ok: true, file_count: 6, saved_count: 6 };
+    }
+  });
+
+  await scheduler.run(params);
+
+  assert.ok(order.indexOf("download:end") !== -1);
+  assert.ok(order.indexOf("whisper:start") !== -1);
+  assert.ok(order.indexOf("download:end") < order.indexOf("whisper:start"));
+});
+
+test("whisper skips when download fails", { concurrency: false }, async () => {
+  const scheduler = loadFreshScheduler();
+  const order = [];
+  let whisperCalls = 0;
+
+  const params = createBaseParams({
+    runDownloadFn: async () => {
+      order.push("download");
+      throw new Error("download failed");
+    },
+    runWhisperFn: async () => {
+      whisperCalls += 1;
+      order.push("whisper");
+      return { ok: true, file_count: 6, saved_count: 6 };
+    },
+    runNotesFn: async () => {
+      order.push("notes");
+      return { ok: true, successCount: 6, failureCount: 0, failures: [], notesUrl: null, uploadResults: [], bySubject: [] };
+    },
+    runNoticesFn: async () => {
+      order.push("notices");
+      return { ok: true, newNoticeCount: 2, importantCount: 1, noticesPageUrl: null, calendarSummary: [], calendarResults: [] };
+    },
+    runMaterialsFn: async () => {
+      order.push("materials");
+      return { ok: true, newMaterialCount: 3, indexedCount: 3, driveUploadedCount: 0, materialsPageUrl: null, collected: [] };
+    }
+  });
+
+  const result = await scheduler.run(params);
+
+  assert.equal(whisperCalls, 0);
+  assert.equal(result.workerResults.download.ok, false);
+  assert.match(result.workerResults.whisper.error, /Download failed/);
+  assert.equal(result.workerResults.whisper.ok, false);
+  assert.match(result.workerResults.notes.error, /Whisper stage failed/);
+  assert.equal(result.workerResults.notes.ok, false);
+  assert.equal(result.workerResults.notices.ok, true);
+  assert.equal(result.workerResults.materials.ok, true);
+  assert.deepEqual(order, ["download", "notices", "materials"]);
+});
+
+test("notes runs after whisper and before notices", { concurrency: false }, async () => {
+  const scheduler = loadFreshScheduler();
+  const order = [];
+
+  const params = createBaseParams({
+    runDownloadFn: async () => {
+      order.push("download:start");
+      await sleep(5);
+      order.push("download:end");
+      return { ok: true, success_count: 6, failure_count: 0, results: [], failures: [] };
+    },
+    runWhisperFn: async () => {
+      order.push("whisper:start");
+      await sleep(5);
+      order.push("whisper:end");
+      return { ok: true, file_count: 6, saved_count: 6 };
+    },
+    runNotesFn: async () => {
+      order.push("notes:start");
+      await sleep(5);
+      order.push("notes:end");
+      return { ok: true, successCount: 6, failureCount: 0, failures: [], notesUrl: null, uploadResults: [], bySubject: [] };
+    },
+    runNoticesFn: async () => {
+      order.push("notices:start");
+      await sleep(5);
+      order.push("notices:end");
+      return { ok: true, newNoticeCount: 1, importantCount: 0, noticesPageUrl: null, calendarSummary: [], calendarResults: [] };
+    }
+  });
+
+  await scheduler.run(params);
+
+  assert.ok(order.indexOf("whisper:end") < order.indexOf("notes:start"));
+  assert.ok(order.indexOf("notes:start") < order.indexOf("notes:end"));
+  assert.ok(order.indexOf("notes:end") < order.indexOf("notices:start"));
 });
 
 test("dry-run simulates playback/download and preserves worker dry-run calls for notices/materials", { concurrency: false }, async () => {
