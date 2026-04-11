@@ -1,7 +1,8 @@
 const fs = require("fs/promises");
 const path = require("path");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "..", "modules", "config_loader.js"));
+const stateManager = require(path.join(__dirname, "..", "modules", "state_manager.js"));
 const selectors = require(path.join(__dirname, "..", "config", "selectors.json"));
 const telegram = require(path.join(__dirname, "..", "modules", "telegram_handler.js"));
 const notionUploader = require(path.join(__dirname, "..", "modules", "notion_uploader.js"));
@@ -10,11 +11,12 @@ const materialIndexer = require(path.join(__dirname, "..", "modules", "material_
 const { appendDiagnosticLog, captureNavigationFailure } = require(path.join(__dirname, "..", "modules", "navigation_diagnostics.js"));
 const { assessSubjectRoomEntry } = require(path.join(__dirname, "..", "modules", "subject_room_entry.js"));
 const { ensureAuthenticatedSession, openSubjectLectureRoom, saveCookies } = require(path.join(__dirname, "play_lectures.js"));
+const { resolveDataFile, resolveSettingsPath } = require(path.join(__dirname, "..", "modules", "profile_manager.js"));
 
 const projectRoot = path.resolve(__dirname, "..");
 const materialConfig = materialIndexer.getMaterialConfig();
-const materialsHistoryPath = path.resolve(projectRoot, materialConfig.historyFile);
-const latestMaterialsSummaryPath = path.resolve(projectRoot, materialConfig.reportFile);
+const materialsHistoryPath = resolveSettingsPath(materialConfig.historyFile);
+const latestMaterialsSummaryPath = resolveSettingsPath(materialConfig.reportFile);
 const materialRoomPath = "/atnlcSubj/lectRecsroom/list";
 
 function isClosedPageError(error) {
@@ -50,12 +52,7 @@ async function saveMaterialsHistory(history) {
 }
 
 function buildExternalSyncFailureLogPath(date = new Date()) {
-  return path.join(
-    projectRoot,
-    "data",
-    "logs",
-    `external_sync_failures_${date.toISOString().slice(0, 10)}.jsonl`
-  );
+  return resolveDataFile(`logs/external_sync_failures_${date.toISOString().slice(0, 10)}.jsonl`);
 }
 
 async function appendExternalSyncFailureLog(entry = {}) {
@@ -969,7 +966,7 @@ async function processCollectedMaterials(materials, options = {}) {
 }
 
 async function runMaterialCollection(options = {}) {
-  const weekNo = Number(options.weekNo || settings.course.current_week);
+  const weekNo = await stateManager.getCurrentWeek(options.weekNo);
   const dryRun = options.dryRun === true;
   const sendTelegram = options.sendTelegram !== false;
   const allowAutoLogin = options.allowAutoLogin !== false;
@@ -1282,7 +1279,7 @@ async function runMaterialCollection(options = {}) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const result = await runMaterialCollection({
-    weekNo: Number(args.week || settings.course.current_week),
+    weekNo: args.week,
     dryRun: parseBooleanOption(args["dry-run"], false),
     sendTelegram: parseBooleanOption(args["send-telegram"], true),
     allowAutoLogin: parseBooleanOption(args["allow-auto-login"], true),

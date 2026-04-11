@@ -1,19 +1,19 @@
 const fs = require("fs/promises");
 const path = require("path");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "..", "modules", "config_loader.js"));
+const stateManager = require(path.join(__dirname, "..", "modules", "state_manager.js"));
 const { generateLectureNote } = require(path.join(__dirname, "..", "modules", "note_generator.js"));
+const { resolveDataDir, resolveSettingsPath } = require(path.join(__dirname, "..", "modules", "profile_manager.js"));
 
-const projectRoot = path.resolve(__dirname, "..");
-const transcriptRoot = path.join(projectRoot, settings.whisper.transcript_dir);
-const notesRoot = path.join(projectRoot, "data", "notes");
-const targetWeek = settings.course.current_week;
+const transcriptRoot = resolveSettingsPath(settings.whisper.transcript_dir);
+const notesRoot = resolveDataDir("notes");
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function collectTranscriptFiles() {
+async function collectTranscriptFiles(targetWeek) {
   const results = [];
   const subjectDirs = await fs.readdir(transcriptRoot, { withFileTypes: true }).catch(() => []);
 
@@ -35,9 +35,10 @@ async function collectTranscriptFiles() {
 }
 
 async function main() {
+  const targetWeek = await stateManager.getCurrentWeek();
   const processed = new Set();
   while (true) {
-    const transcriptFiles = await collectTranscriptFiles();
+    const transcriptFiles = await collectTranscriptFiles(targetWeek);
     for (const transcriptPath of transcriptFiles) {
       if (processed.has(transcriptPath)) {
         continue;

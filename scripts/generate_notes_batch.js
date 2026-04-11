@@ -1,12 +1,13 @@
 const fs = require("fs/promises");
 const path = require("path");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "..", "modules", "config_loader.js"));
+const stateManager = require(path.join(__dirname, "..", "modules", "state_manager.js"));
 const { generateLectureNote } = require(path.join(__dirname, "..", "modules", "note_generator.js"));
+const { resolveDataDir, resolveSettingsPath } = require(path.join(__dirname, "..", "modules", "profile_manager.js"));
 
-const projectRoot = path.resolve(__dirname, "..");
-const transcriptRoot = path.join(projectRoot, settings.whisper.transcript_dir);
-const notesRoot = path.join(projectRoot, "data", "notes");
+const transcriptRoot = resolveSettingsPath(settings.whisper.transcript_dir);
+const notesRoot = resolveDataDir("notes");
 
 function parseArgs(argv) {
   const args = {};
@@ -46,7 +47,7 @@ async function collectTranscriptFiles(targetWeek) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const week = Number(args.week || settings.course.current_week);
+  const week = await stateManager.getCurrentWeek(args.week);
   const force = args.force === "true";
   const files = await collectTranscriptFiles(week);
   const results = [];

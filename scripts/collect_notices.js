@@ -1,6 +1,7 @@
 const fs = require("fs/promises");
 const path = require("path");
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "..", "modules", "config_loader.js"));
+const stateManager = require(path.join(__dirname, "..", "modules", "state_manager.js"));
 const selectors = require(path.join(__dirname, "..", "config", "selectors.json"));
 const telegram = require(path.join(__dirname, "..", "modules", "telegram_handler.js"));
 const notionUploader = require(path.join(__dirname, "..", "modules", "notion_uploader.js"));
@@ -10,11 +11,11 @@ const calendarSync = require(path.join(__dirname, "..", "modules", "calendar_syn
 const { captureNavigationFailure } = require(path.join(__dirname, "..", "modules", "navigation_diagnostics.js"));
 const { assessSubjectRoomEntry } = require(path.join(__dirname, "..", "modules", "subject_room_entry.js"));
 const { ensureAuthenticatedSession, openSubjectLectureRoom, saveCookies } = require(path.join(__dirname, "play_lectures.js"));
+const { resolveDataDir, resolveDataFile } = require(path.join(__dirname, "..", "modules", "profile_manager.js"));
 
-const projectRoot = path.resolve(__dirname, "..");
-const noticesHistoryPath = path.join(projectRoot, "data", "notices_history.json");
-const reportsDir = path.join(projectRoot, "data", "reports");
-const latestNoticeSummaryPath = path.join(reportsDir, "latest_notice_summary.json");
+const noticesHistoryPath = resolveDataFile("notices_history.json");
+const reportsDir = resolveDataDir("reports");
+const latestNoticeSummaryPath = resolveDataFile("reports/latest_notice_summary.json");
 
 function createEmptyHistory() {
   return {
@@ -45,12 +46,7 @@ async function saveNoticesHistory(history) {
 }
 
 function buildExternalSyncFailureLogPath(date = new Date()) {
-  return path.join(
-    projectRoot,
-    "data",
-    "logs",
-    `external_sync_failures_${date.toISOString().slice(0, 10)}.jsonl`
-  );
+  return resolveDataFile(`logs/external_sync_failures_${date.toISOString().slice(0, 10)}.jsonl`);
 }
 
 async function appendExternalSyncFailureLog(entry = {}) {
@@ -1779,7 +1775,7 @@ async function sendNoticeTelegram(notice, processedNotice, notionUrl, calendarSt
 }
 
 async function runNoticeCollection(options = {}) {
-  const weekNo = Number(options.weekNo || settings.course.current_week);
+  const weekNo = await stateManager.getCurrentWeek(options.weekNo);
   const dryRun = options.dryRun === true;
   const sendTelegram = options.sendTelegram !== false;
   const allowAutoLogin = options.allowAutoLogin !== false;
@@ -2105,7 +2101,7 @@ function parseArgs(argv) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const result = await runNoticeCollection({
-    weekNo: Number(args.week || settings.course.current_week),
+    weekNo: args.week,
     dryRun: args["dry-run"] === "true",
     sendTelegram: parseBooleanOption(args["send-telegram"], true),
     allowAutoLogin: parseBooleanOption(args["allow-auto-login"], true),
