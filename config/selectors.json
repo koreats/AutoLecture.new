@@ -20,12 +20,30 @@
     "user_info": "#appListArea .user_layer .top_inner",
     "_note": "main_nav=#appListArea .menu_bar; user_info=#appListArea .user_layer .top_inner"
   },
+  "portal": {
+    "user_info": {
+      "container": "#appListArea .user_layer .top_inner",
+      "name": "",
+      "student_id": "",
+      "department": "",
+      "grade": "",
+      "_note": "Container validated from investigate_site.js portal_home analysis. Field-level selectors were not conclusively extracted from saved investigation artifacts, so portal_detector uses this container plus regex/text fallbacks."
+    }
+  },
   "lms": {
     "subject_list": ".contBox[data-cose-cd]",
     "subject_link": ".contBox[data-cose-cd] .btnMoveSubjNtbd",
     "subject_link_button": ".btnMoveSubjNtbd",
     "completion_badge": ".contBox[data-cose-cd] .attndnce p",
-    "_note": "Validated from LMS dashboard course cards on /dashBoard/std."
+    "_note": "Validated from LMS dashboard course cards on /dashBoard/std.",
+    "dashboard": {
+      "subject_cards": ".contBox[data-cose-cd]",
+      "subject_name": ".lectureBox strong",
+      "subject_status": ".attndnce p",
+      "term_display": "",
+      "week_indicator": ".lectureDetails strong",
+      "_note": "subject_cards/subject_name/week_indicator validated from investigate_site.js collectDashboardCourseCards(). term_display is still a placeholder until a stable term element is confirmed."
+    }
   },
   "lecture_list": {
     "lecture_room_menu": "#subjMainMenu a[href=\"/atnlcSubj/lectRoom\"]",

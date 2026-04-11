@@ -3,7 +3,7 @@ const path = require("path");
 const { promisify } = require("util");
 const { execFile } = require("child_process");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "config_loader.js"));
 const state = require(path.join(__dirname, "state_manager.js"));
 const telegram = require(path.join(__dirname, "telegram_handler.js"));
 const weekDetector = require(path.join(__dirname, "week_detector.js"));
@@ -16,18 +16,21 @@ const laneScheduler = require(path.join(__dirname, "lane_scheduler.js"));
 const { cleanupWeekArtifacts } = require(path.join(__dirname, "file_cleanup.js"));
 const { generateLectureNote, validateMarkdown } = require(path.join(__dirname, "note_generator.js"));
 const { uploadNoteHierarchy, uploadSchedulerReport } = require(path.join(__dirname, "notion_uploader.js"));
+const { resolveDataDir, resolveDataFile, resolveSettingsPath } = require(path.join(__dirname, "profile_manager.js"));
+const profileManager = require(path.join(__dirname, "profile_manager.js"));
+const portalDetector = require(path.join(__dirname, "portal_detector.js"));
+const driftChecker = require(path.join(__dirname, "drift_checker.js"));
 
 const execFileAsync = promisify(execFile);
 const projectRoot = path.resolve(__dirname, "..");
-const reportsDir = path.join(projectRoot, "data", "reports");
-const logsDir = path.join(projectRoot, "data", "logs");
-const settingsPath = path.join(projectRoot, "config", "settings.json");
-const audioRoot = path.join(projectRoot, settings.whisper.audio_dir);
-const transcriptRoot = path.join(projectRoot, settings.whisper.transcript_dir);
-const notesRoot = path.join(projectRoot, "data", "notes");
-const latestWeeklyReportPath = path.join(reportsDir, "latest_weekly_report.json");
-const latestNoticeSummaryPath = path.join(reportsDir, "latest_notice_summary.json");
-const latestMaterialsSummaryPath = path.join(reportsDir, "latest_materials_summary.json");
+const reportsDir = resolveDataDir("reports");
+const logsDir = resolveDataDir("logs");
+const audioRoot = resolveSettingsPath(settings.whisper.audio_dir);
+const transcriptRoot = resolveSettingsPath(settings.whisper.transcript_dir);
+const notesRoot = resolveDataDir("notes");
+const latestWeeklyReportPath = resolveDataFile("reports/latest_weekly_report.json");
+const latestNoticeSummaryPath = resolveDataFile("reports/latest_notice_summary.json");
+const latestMaterialsSummaryPath = resolveDataFile("reports/latest_materials_summary.json");
 const expectedLectureCount = (settings.subjects?.length || 0) * (settings.course?.lectures_per_week || 0);
 
 function parseArgs(argv) {
@@ -59,6 +62,15 @@ function weekDir(weekNo) {
 
 function notionPageUrl(pageId) {
   return pageId ? `https://notion.so/${pageId}` : null;
+}
+
+function parseTranscriptIdentity(transcriptPath) {
+  const relativePath = path.relative(transcriptRoot, transcriptPath).replace(/\\/g, "/");
+  const match = relativePath.match(/^(subj_\d+)\/w\d+\/lec(\d+)\.json$/);
+  return {
+    subjectId: match?.[1] || null,
+    lectureNo: match?.[2] ? Number(match[2]) : null
+  };
 }
 
 function formatDryRunUrl(url) {
@@ -113,9 +125,19 @@ function buildWeekDetectionInfo(weekDecision = {}, dryRun = false) {
   if (source === "dry-run-fallback") {
     return {
       source,
-      status: "ℹ️ 드라이런 설정값",
-      detail: `드라이런은 settings.json current_week=${weekDecision.weekNo} 사용`,
+      status: "ℹ️ 드라이런 상태값",
+      detail: `드라이런은 runtime current_week=${weekDecision.weekNo} 사용`,
       warning: null
+    };
+  }
+
+  if (source === "state-fallback") {
+    const reason = weekDecision.error || "세션 확보 실패";
+    return {
+      source,
+      status: "⚠️ 상태값 fallback",
+      detail: `자동 주차 감지 실패: ${reason}`,
+      warning: `자동 주차 감지 실패: ${reason}. state.json current_week=${weekDecision.weekNo} 사용`
     };
   }
 
@@ -164,7 +186,7 @@ async function readJsonOrFallback(filePath, fallback) {
   }
 }
 
-function createBaseReportData({
+async function createBaseReportData({
   weekNo,
   reportDate,
   startedAt,
@@ -174,7 +196,7 @@ function createBaseReportData({
 }) {
   const resolvedWeekNo = Number.isFinite(Number(weekNo)) && Number(weekNo) > 0
     ? Number(weekNo)
-    : Number(settings.course.current_week || 1);
+    : Number(await state.getCurrentWeek(1) || 1);
   const resolvedEndedAt = endedAt || startedAt;
   const weekDetection = buildWeekDetectionInfo(weekDecision, dryRun);
 
@@ -374,25 +396,17 @@ async function updateLaneState(laneKey, patch, dryRun) {
   await state.updateLane(laneKey, patch);
 }
 
-async function updateSettingsCurrentWeek(currentWeek) {
-  const raw = await fs.readFile(settingsPath, "utf8");
-  const nextSettings = JSON.parse(raw);
-  if (!nextSettings.course || typeof nextSettings.course !== "object") {
-    nextSettings.course = {};
+async function persistCurrentWeek(currentWeek, dryRun) {
+  const nextWeek = Number(currentWeek);
+  if (dryRun) {
+    return nextWeek;
   }
-  nextSettings.course.current_week = Number(currentWeek);
-  await fs.writeFile(settingsPath, `${JSON.stringify(nextSettings, null, 2)}\n`, "utf8");
-  settings.course.current_week = Number(currentWeek);
+  await state.update({ current_week: nextWeek });
+  return nextWeek;
 }
 
 async function updateCurrentWeek(currentWeek, dryRun) {
-  const nextWeek = Number(currentWeek);
-  settings.course.current_week = nextWeek;
-  if (dryRun) {
-    return;
-  }
-  await state.update({ current_week: nextWeek });
-  await updateSettingsCurrentWeek(nextWeek);
+  await persistCurrentWeek(currentWeek, dryRun);
 }
 
 function notionUploadLogPath(weekNo) {
@@ -424,11 +438,7 @@ async function verifyNotionUpload(weekNo, expectedCount) {
 }
 
 async function resolveWeekNo(explicitWeekNo) {
-  if (Number.isFinite(explicitWeekNo) && explicitWeekNo > 0) {
-    return explicitWeekNo;
-  }
-  const currentState = await state.load();
-  return Number(currentState.current_week || settings.course.current_week);
+  return state.getCurrentWeek(explicitWeekNo);
 }
 
 function formatDetectedOpenDate(openDate) {
@@ -463,12 +473,12 @@ async function determineCurrentWeek(options = {}) {
   try {
     session = await ensureAuthenticatedSession({ allowAutoLogin: shouldAllowSchedulerAutoLogin(options) });
     const detected = await weekDetector.detectCurrentWeek(session.page);
-    const currentState = await state.load();
+    const currentWeek = await state.getCurrentWeek();
     await weekDetector.collectFullSchedule(session.page).catch((error) => {
       console.warn(`Full schedule collection skipped: ${error.message}`);
     });
 
-    if (detected.weekNo !== Number(settings.course.current_week) || detected.weekNo !== Number(currentState.current_week)) {
+    if (detected.weekNo !== currentWeek) {
       await updateCurrentWeek(detected.weekNo, false);
       const openDateLabel = formatDetectedOpenDate(detected.openDate);
       await telegram.send(`📅 현재 주차 자동 감지: ${detected.weekNo}주차${openDateLabel ? ` (오픈일: ${openDateLabel})` : ""}`);
@@ -485,7 +495,8 @@ async function determineCurrentWeek(options = {}) {
     try {
       const cachedWeek = await weekDetector.detectCurrentWeekFromFullSchedule();
       const fallbackWeek = Number(cachedWeek.weekNo);
-      if (fallbackWeek > 0 && fallbackWeek !== Number(settings.course.current_week)) {
+      const currentWeek = await state.getCurrentWeek();
+      if (fallbackWeek > 0 && fallbackWeek !== currentWeek) {
         await updateCurrentWeek(fallbackWeek, false);
       }
       console.warn(`주차 자동 감지 실패, full_schedule.json 값 사용: ${fallbackWeek} (${failureReason})`);
@@ -496,12 +507,15 @@ async function determineCurrentWeek(options = {}) {
         error: failureReason
       };
     } catch (scheduleError) {
-      const fallbackWeek = Number(settings.course.current_week);
+      const currentState = await state.load();
+      const fallbackSource = state.resolveWeekNumber(currentState.current_week) ? "state-fallback" : "settings-fallback";
+      const fallbackWeek = await state.getCurrentWeek();
+      const fallbackLabel = fallbackSource === "state-fallback" ? "state.json" : "settings.json";
       const scheduleFailureReason = scheduleError instanceof Error ? scheduleError.message : String(scheduleError);
-      console.warn(`주차 자동 감지 실패, settings.json 값 사용: ${fallbackWeek} (${failureReason}; cached schedule fallback failed: ${scheduleFailureReason})`);
+      console.warn(`주차 자동 감지 실패, ${fallbackLabel} 값 사용: ${fallbackWeek} (${failureReason}; cached schedule fallback failed: ${scheduleFailureReason})`);
       return {
         weekNo: fallbackWeek,
-        source: "settings-fallback",
+        source: fallbackSource,
         error: `${failureReason}; cached schedule fallback failed: ${scheduleFailureReason}`
       };
     }
@@ -514,7 +528,7 @@ async function verifyLoginStage(dryRun, options = {}) {
   if (dryRun) {
     return { ok: true, label: "DRY-RUN" };
   }
-  const savedCookies = filterValidCookies(await readCookiesFile(path.join(projectRoot, "data", "cookies.json")));
+  const savedCookies = filterValidCookies(await readCookiesFile(resolveDataFile("cookies.json")));
   try {
     const session = await ensureAuthenticatedSession({ allowAutoLogin: shouldAllowSchedulerAutoLogin(options) });
     await session.context.close().catch(() => {});
@@ -535,6 +549,73 @@ async function verifyLoginStage(dryRun, options = {}) {
   }
 }
 
+function formatDriftValue(value) {
+  if (value == null) {
+    return "(none)";
+  }
+  if (Array.isArray(value)) {
+    return value.map((entry) => entry?.name || entry?.id || String(entry)).join(", ") || "(none)";
+  }
+  if (typeof value === "object") {
+    return JSON.stringify(value);
+  }
+  return String(value);
+}
+
+async function runPortalDetectionStage({ dryRun, allowAutoLogin, weekNo }) {
+  if (dryRun) {
+    return { skipped: true, reason: "dry-run" };
+  }
+
+  const activeProfileId = profileManager.getActiveProfileId();
+  const profileConfig = profileManager.getProfileConfig(activeProfileId);
+  const previousDiscovered = profileManager.loadDiscovered(activeProfileId) || {};
+  let session;
+
+  try {
+    session = await ensureAuthenticatedSession({ allowAutoLogin });
+    const detected = await portalDetector.detectAll(session.page);
+    const drift = driftChecker.checkDrift(detected, {
+      ...profileConfig,
+      discovered: previousDiscovered
+    });
+    const autoUpdate = driftChecker.applyAutoUpdates(detected, {
+      ...profileConfig,
+      discovered: previousDiscovered
+    });
+
+    await profileManager.saveDiscovered(activeProfileId, {
+      ...autoUpdate.updatedProfile,
+      user: {
+        ...(autoUpdate.updatedProfile.user || {}),
+        studentId: detected.user?.studentId || autoUpdate.updatedProfile.user?.studentId || null
+      },
+      subjects: detected.subjects || autoUpdate.updatedProfile.subjects || null,
+      term: detected.term || autoUpdate.updatedProfile.term || null,
+      week: detected.week || autoUpdate.updatedProfile.week || null,
+      detected_at: detected.detected_at
+    });
+
+    if (drift.hasDrift) {
+      const summary = drift.drifts.map((entry) => (
+        `- ${entry.field}: ${formatDriftValue(entry.expected)} -> ${formatDriftValue(entry.actual)} [${entry.action}]`
+      )).join("\n");
+      await telegram.send([`⚠️ 프로필 drift 감지 (${activeProfileId})`, summary].join("\n"));
+    }
+
+    return {
+      skipped: false,
+      activeProfileId,
+      detected,
+      drift,
+      autoUpdatedFields: autoUpdate.changedFields,
+      weekNo
+    };
+  } finally {
+    await session?.context?.close().catch(() => {});
+  }
+}
+
 async function runWhisperStage(weekNo, dryRun) {
   if (dryRun) {
     return { ok: true, dryRun: true };
@@ -543,8 +624,8 @@ async function runWhisperStage(weekNo, dryRun) {
   const scriptPath = path.join(projectRoot, "scripts", "whisper_batch.py");
   const args = [
     scriptPath,
-    `--audio-root=${settings.whisper.audio_dir}`,
-    `--output-root=${settings.whisper.transcript_dir}`,
+    `--audio-root=${audioRoot}`,
+    `--output-root=${transcriptRoot}`,
     `--week=${weekNo}`,
     `--model=${settings.whisper.model}`,
     `--language=${settings.whisper.language}`,
@@ -657,9 +738,7 @@ async function generateAndUploadNotes(weekNo, options = {}) {
 
     const relative = path.relative(transcriptRoot, transcriptPath).replace(/\.json$/, ".md");
     const outputPath = path.join(notesRoot, relative);
-    const transcriptMatch = transcriptPath.match(/data\/transcripts\/(subj_\d+)\/w\d+\/lec(\d+)\.json$/);
-    const cachedSubjectId = transcriptMatch?.[1] || null;
-    const cachedLectureNo = transcriptMatch?.[2] ? Number(transcriptMatch[2]) : null;
+    const { subjectId: cachedSubjectId, lectureNo: cachedLectureNo } = parseTranscriptIdentity(transcriptPath);
     const cachedUpload = cachedSubjectId && cachedLectureNo
       ? priorSuccessfulUploads.get(buildLectureKey(cachedSubjectId, cachedLectureNo))
       : null;
@@ -957,12 +1036,12 @@ function buildNoteFailures(noteResult) {
 
   for (const failure of noteResult?.failures || []) {
     const transcriptPath = String(failure?.transcriptPath || failure?.transcript_path || "");
-    const match = transcriptPath.match(/data\/transcripts\/(subj_\d+)\/w\d+\/lec(\d+)\.json$/);
-    if (match) {
+    const match = parseTranscriptIdentity(transcriptPath);
+    if (match.subjectId && match.lectureNo) {
       failures.push({
-        subject_id: match[1],
-        subject_name: subjectNameById.get(match[1]) || match[1],
-        lecture_no: Number(match[2]),
+        subject_id: match.subjectId,
+        subject_name: subjectNameById.get(match.subjectId) || match.subjectId,
+        lecture_no: Number(match.lectureNo),
         error: failure.error || "노트 생성 실패",
         transcript_path: transcriptPath
       });
@@ -1508,7 +1587,7 @@ async function finalizeOrchestratorFailure({
   error
 }) {
   const endedAt = new Date();
-  const reportData = createBaseReportData({
+  const reportData = await createBaseReportData({
     weekNo,
     reportDate,
     startedAt,
@@ -1587,7 +1666,6 @@ async function incrementWeek(weekNo, dryRun) {
     last_error: null,
     lanes: null
   });
-  await updateSettingsCurrentWeek(persistedWeek);
   if (weekNo >= totalWeeks) {
     await telegram.send([
       "🎓 전체 학기 수강 완료!",
@@ -1596,7 +1674,7 @@ async function incrementWeek(weekNo, dryRun) {
       "",
       "다음 학기 시작 시:",
       "1. config/settings.json에서 subjects 배열 업데이트",
-      "2. config/settings.json에서 current_week을 1로 리셋",
+      "2. 필요하면 config/settings.json의 current_week 기본값 검토",
       "3. data/state.json 초기화",
       "═══════════════════════"
     ].join("\n"));
@@ -1614,7 +1692,7 @@ async function runOrchestrator(options = {}) {
     day: "2-digit"
   }).format(startedAt);
   let weekDecision = {
-    weekNo: Number(options.weekNo || settings.course.current_week),
+    weekNo: await resolveWeekNo(options.weekNo),
     source: dryRun ? "dry-run-fallback" : "unknown",
     error: null
   };
@@ -1637,6 +1715,21 @@ async function runOrchestrator(options = {}) {
     await updateState({ current_stage: "login" }, dryRun);
     const loginResult = await verifyLoginStage(dryRun, { allowAutoLogin });
     await logStage("login", "completed", loginResult);
+
+    await logStage("detect", "entered", { weekNo, skipped: dryRun });
+    try {
+      const detectResult = await runPortalDetectionStage({ dryRun, allowAutoLogin, weekNo });
+      await logStage("detect", "completed", {
+        skipped: detectResult.skipped === true,
+        active_profile_id: detectResult.activeProfileId || null,
+        drift_count: detectResult.drift?.drifts?.length || 0,
+        auto_updated_fields: detectResult.autoUpdatedFields || []
+      });
+    } catch (error) {
+      await logStage("detect", "warning", { error: error.message, weekNo });
+      console.warn(`Portal detection skipped: ${error.message}`);
+    }
+
     await telegram.send(`${weekNo}주차 강의 수강을 시작합니다`, { dryRun });
 
     fatalStage = "parallel-lanes";
