@@ -1,0 +1,76 @@
+{
+  "telegram": {
+    "bot_token": "",
+    "chat_id": "1435329826"
+  },
+  "notion": {
+    "integration_token": "",
+    "notes_root_page_id": "322c51b973ef80a684ffe2582e4182d4",
+    "notices_page_id": "322c51b973ef80cb9904fe190e05a3e7",
+    "materials_page_id": ""
+  },
+  "google_calendar": {
+    "calendar_id": "b8ea63b3c4fed54008f920dc83da73a7f0fd49cef77c053bc84318ba1b278474@group.calendar.google.com",
+    "credentials_path": "config/google_credentials.json",
+    "token_path": "data/google_token.json",
+    "reminder_exam": {
+      "days_before": 1,
+      "hours_before": 1
+    },
+    "reminder_assignment": {
+      "days_before": 1
+    },
+    "reminder_participation": {
+      "minutes_before": 30
+    },
+    "event_keywords": {
+      "exam": [
+        "시험",
+        "중간고사",
+        "기말고사",
+        "평가",
+        "퀴즈"
+      ],
+      "assignment": [
+        "레포트",
+        "과제",
+        "제출",
+        "마감",
+        "보고서"
+      ],
+      "participation": [
+        "참여수업",
+        "실시간",
+        "출석",
+        "화상"
+      ],
+      "schedule_change": [
+        "휴강",
+        "보강"
+      ]
+    }
+  },
+  "google_drive": {
+    "credentials_path": "config/google_credentials.json",
+    "token_path": "data/google_token.json",
+    "root_folder_name": "AutoLecture",
+    "folder_paths": {
+      "notices": "공지 첨부파일",
+      "materials": "강의자료"
+    }
+  },
+  "llm": {
+    "provider": "openclaw",
+    "model": "openai-codex/gpt-5.4",
+    "api_key": "",
+    "note_generation_prompt_path": "config/note_prompt.md"
+  },
+  "whisper": {
+    "model": "medium",
+    "language": "ko",
+    "device": "mps",
+    "batch_size": 8,
+    "audio_dir": "data/audio",
+    "transcript_dir": "data/transcripts"
+  }
+}

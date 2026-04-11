@@ -1,0 +1,57 @@
+{
+  "auth": {
+    "student_id": "24112128",
+    "birth_date": "19841203",
+    "birth_input_format": "8digit",
+    "kakao_auth_keyword": "인증완료",
+    "allow_scheduler_auto_login": true,
+    "login_timeout_ms": 30000,
+    "kakao_modal_timeout_ms": 30000,
+    "kakao_completion_timeout_ms": 300000
+  },
+  "subjects": [
+    {
+      "id": "subj_01",
+      "name": "노인복지론"
+    },
+    {
+      "id": "subj_02",
+      "name": "장기요양기술1"
+    },
+    {
+      "id": "subj_03",
+      "name": "인간행동과 사회환경"
+    },
+    {
+      "id": "subj_04",
+      "name": "사회복지학개론"
+    },
+    {
+      "id": "subj_05",
+      "name": "사회복지실천기술론"
+    },
+    {
+      "id": "subj_06",
+      "name": "사회복지조사론"
+    },
+    {
+      "id": "subj_07",
+      "name": "지역사회복지론"
+    },
+    {
+      "id": "subj_08",
+      "name": "사회복지법제와실천"
+    }
+  ],
+  "course": {
+    "lectures_per_week": 3,
+    "current_week": 7,
+    "total_weeks": 14
+  },
+  "report": {
+    "defaults": {
+      "student_name": "정태산",
+      "submission_date_mode": "today"
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "schedule": {
+    "cron": "10 14 * * 1",
+    "cron_description": "매주 월요일 14:10 실행",
+    "timezone": "Asia/Seoul"
+  },
+  "site": {
+    "portal_login_url": "https://portal.kcu.ac/html/main/ssoko.html",
+    "portal_base_url": "https://portal.kcu.ac",
+    "lms_base_url": "https://lms.kcu.ac",
+    "lms_lecture_url": "https://lms.kcu.ac/dashBoard/std",
+    "lms_subject_room_path": "/atnlcSubj/lectRoom"
+  },
+  "browser": {
+    "headless": false,
+    "viewport_width": 1920,
+    "viewport_height": 1080,
+    "profile_dir": "data/browser_profile",
+    "profile_dir_playback": "data/browser_profiles/playback",
+    "profile_dir_worker": "data/browser_profiles/worker",
+    "screenshot_dir": "data/investigation",
+    "wait_after_navigation_ms": 3000
+  },
+  "logging": {
+    "log_dir": "data/logs",
+    "level": "info"
+  },
+  "retry": {
+    "max_retries": 3,
+    "retry_delay_ms": 5000
+  }
+}
