@@ -7,6 +7,7 @@ const test = require("node:test");
 const projectRoot = path.join(__dirname, "..");
 const cliPath = path.join(projectRoot, "scripts", "profile_cli.js");
 const activeProfilePath = path.join(projectRoot, "config", "active_profile.json");
+const integrationsLocalPath = path.join(projectRoot, "config", "integrations.local.json");
 
 function runCli(args) {
   return execFileSync(process.execPath, [cliPath, ...args], {
@@ -24,12 +25,26 @@ function createProfileId() {
   return `testuser_cli_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+let originalIntegrationsLocal = null;
+
 test.beforeEach(() => {
   fs.writeFileSync(activeProfilePath, `${JSON.stringify({ active_profile_id: "default", data_layout: "flat" }, null, 2)}\n`, "utf8");
+  originalIntegrationsLocal = fs.existsSync(integrationsLocalPath)
+    ? fs.readFileSync(integrationsLocalPath, "utf8")
+    : null;
+  fs.writeFileSync(integrationsLocalPath, `${JSON.stringify({
+    telegram: { bot_token: "dummy-telegram-token" },
+    notion: { integration_token: "dummy-notion-token" }
+  }, null, 2)}\n`, "utf8");
 });
 
 test.afterEach(() => {
   fs.writeFileSync(activeProfilePath, `${JSON.stringify({ active_profile_id: "default", data_layout: "flat" }, null, 2)}\n`, "utf8");
+  if (originalIntegrationsLocal == null) {
+    fs.rmSync(integrationsLocalPath, { force: true });
+  } else {
+    fs.writeFileSync(integrationsLocalPath, originalIntegrationsLocal, "utf8");
+  }
 });
 
 test("list marks default as active", { concurrency: false }, () => {

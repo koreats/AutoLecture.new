@@ -59,22 +59,14 @@ function readJson(filePath) {
 }
 
 function summarizeIdentity(profileId) {
-  const identityPath = profileManager.getIdentityPath(profileId);
-  if (!fs.existsSync(identityPath)) {
-    return "identity: missing";
-  }
-  const identity = readJson(identityPath);
+  const identity = profileManager.getProfileConfig(profileId);
   const studentId = identity.auth?.student_id || "missing";
   const studentName = identity.report?.defaults?.student_name || identity.auth?.name || "unknown";
   return `identity: ${studentId} / ${studentName}`;
 }
 
 function summarizeIntegrations(profileId) {
-  const integrationsPath = profileManager.getIntegrationsPath(profileId);
-  if (!fs.existsSync(integrationsPath)) {
-    return "integrations: missing";
-  }
-  const integrations = readJson(integrationsPath);
+  const integrations = profileManager.getProfileConfig(profileId);
   return [
     `telegram ${integrations.telegram?.bot_token ? "✓" : "✗"}`,
     `notion ${integrations.notion?.integration_token ? "✓" : "✗"}`,
