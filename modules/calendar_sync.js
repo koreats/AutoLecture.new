@@ -2,7 +2,7 @@ const path = require("path");
 
 const { google } = require("googleapis");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "config_loader.js"));
 const {
   GOOGLE_SCOPES,
   authorizeWithCode: authorizeGoogleWithCode,

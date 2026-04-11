@@ -5,7 +5,7 @@ const { promisify } = require("util");
 
 const execFileAsync = promisify(execFile);
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "config_loader.js"));
 const subjectContexts = require(path.join(__dirname, "..", "config", "subject_context.json"));
 
 const projectRoot = path.resolve(__dirname, "..");

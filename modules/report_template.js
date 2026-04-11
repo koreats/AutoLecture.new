@@ -14,7 +14,7 @@ const {
   convertMillimetersToTwip
 } = require("docx");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "config_loader.js"));
 
 function getReportConfig() {
   return settings.report || {};
