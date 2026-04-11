@@ -5,8 +5,9 @@ const { pipeline } = require("stream/promises");
 const { createWriteStream } = require("fs");
 const { spawn } = require("child_process");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "..", "modules", "config_loader.js"));
 const selectors = require(path.join(__dirname, "..", "config", "selectors.json"));
+const stateManager = require(path.join(__dirname, "..", "modules", "state_manager.js"));
 const {
   SessionExpiredError,
   clickLectureButton,
@@ -24,11 +25,10 @@ const {
   filterValidCookies,
   hasValidSession
 } = require(path.join(__dirname, "..", "modules", "cookie_utils.js"));
+const { resolveDataFile, resolveSettingsPath } = require(path.join(__dirname, "..", "modules", "profile_manager.js"));
 
-const projectRoot = path.resolve(__dirname, "..");
-const cookiesPath = path.join(projectRoot, "data", "cookies.json");
-const audioRootDir = path.join(projectRoot, settings.whisper.audio_dir);
-const defaultWeekNo = settings.course.current_week;
+const cookiesPath = resolveDataFile("cookies.json");
+const audioRootDir = resolveSettingsPath(settings.whisper.audio_dir);
 const maxRetries = 3;
 const syllabusPath = "/atnlcSubj/atnlcApe/list";
 const syllabusDownloadPath = "/atnlcSubj/atnlcApe/lectDwnldMP3";
@@ -82,7 +82,7 @@ async function findFirstVisible(locator) {
   return null;
 }
 
-function buildOutputPath(subjectId, lectureNo, weekNo = defaultWeekNo) {
+function buildOutputPath(subjectId, lectureNo, weekNo) {
   return path.join(audioRootDir, subjectId, formatWeek(weekNo), `lec${lectureNo}.mp3`);
 }
 
@@ -610,7 +610,7 @@ async function processLecture(session, subject, entry, options = {}) {
 
 async function runDownloadBatch(options = {}) {
   const force = options.force === true;
-  const targetWeekNo = Number(options.weekNo || defaultWeekNo);
+  const targetWeekNo = await stateManager.getCurrentWeek(options.weekNo);
   const profileKey = options.profileKey || "playback";
   const owner = options.owner || profileKey;
   const subjectFilter = Array.isArray(options.subjectFilter)
@@ -702,7 +702,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const result = await runDownloadBatch({
     force: args.force === "true",
-    weekNo: Number(args.week || defaultWeekNo),
+    weekNo: args.week,
     subjectFilter: args.subject
       ? String(args.subject).split(",").map((value) => value.trim()).filter(Boolean)
       : null

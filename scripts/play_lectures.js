@@ -2,7 +2,7 @@ const fs = require("fs/promises");
 const path = require("path");
 const { chromium } = require("playwright");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "..", "modules", "config_loader.js"));
 const selectors = require(path.join(__dirname, "..", "config", "selectors.json"));
 const state = require(path.join(__dirname, "..", "modules", "state_manager.js"));
 const telegram = require(path.join(__dirname, "..", "modules", "telegram_handler.js"));
@@ -15,17 +15,17 @@ const authCoordinator = require(path.join(__dirname, "..", "modules", "auth_coor
 const profileLockManager = require(path.join(__dirname, "..", "modules", "profile_lock.js"));
 const login = require(path.join(__dirname, "login.js"));
 const { captureNavigationFailure } = require(path.join(__dirname, "..", "modules", "navigation_diagnostics.js"));
+const { resolveDataFile, resolveSettingsPath } = require(path.join(__dirname, "..", "modules", "profile_manager.js"));
 
-const projectRoot = path.resolve(__dirname, "..");
-const cookiesPath = path.join(projectRoot, "data", "cookies.json");
-const logDir = path.join(projectRoot, settings.logging.log_dir);
-const screenshotDir = path.join(projectRoot, settings.browser.screenshot_dir);
+const cookiesPath = resolveDataFile("cookies.json");
+const logDir = resolveSettingsPath(settings.logging.log_dir);
+const screenshotDir = resolveSettingsPath(settings.browser.screenshot_dir);
 const lmsDashboardUrl = settings.site.lms_lecture_url;
 const lmsSubjectRoomPath = settings.site.lms_subject_room_path || "/atnlcSubj/lectRoom";
 const runLogStamp = new Date().toISOString().replace(/[:.]/g, "-");
 const runLogPath = path.join(logDir, `play_lectures_${runLogStamp}.jsonl`);
 const runtimeContext = {
-  weekNo: settings.course.current_week,
+  weekNo: null,
   sendTelegram: true
 };
 
@@ -75,7 +75,8 @@ function formatDuration(durationMs) {
 }
 
 function getActiveWeekNo() {
-  return Number(runtimeContext.weekNo || settings.course.current_week);
+  const weekNo = Number(runtimeContext.weekNo);
+  return Number.isFinite(weekNo) && weekNo > 0 ? weekNo : 0;
 }
 
 function parseTimeToSeconds(value) {
@@ -240,7 +241,7 @@ function findSubjectById(subjectId) {
 function getBrowserProfileDir(profileKey = "playback") {
   const configKey = `profile_dir_${profileKey}`;
   const configuredProfileDir = settings.browser[configKey] || settings.browser.profile_dir;
-  return path.join(projectRoot, configuredProfileDir);
+  return resolveSettingsPath(configuredProfileDir);
 }
 
 async function clearBrowserSingletonFiles(profileDir) {
@@ -1422,7 +1423,7 @@ async function verifyCompletion(session) {
 }
 
 async function runPlayback(options = {}) {
-  runtimeContext.weekNo = Number(options.weekNo || settings.course.current_week);
+  runtimeContext.weekNo = await state.getCurrentWeek(options.weekNo);
   runtimeContext.sendTelegram = options.sendTelegram !== false;
   const allowAutoLogin = options.allowAutoLogin !== false;
   const profileKey = options.profileKey || "playback";

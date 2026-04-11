@@ -5,12 +5,13 @@ const os = require("os");
 const crypto = require("crypto");
 const { promisify } = require("util");
 const { execFile } = require("child_process");
+const { resolveDataFile } = require(path.join(__dirname, "..", "modules", "profile_manager.js"));
 
 const execFileAsync = promisify(execFile);
 
 const projectRoot = path.resolve(__dirname, "..");
-const snapshotPath = path.join(projectRoot, "data", "reports", "scheduler_integrity_snapshot.json");
-const auditPath = path.join(projectRoot, "data", "reports", "scheduler_integrity_audit.json");
+const snapshotPath = resolveDataFile("reports/scheduler_integrity_snapshot.json");
+const auditPath = resolveDataFile("reports/scheduler_integrity_audit.json");
 const homeDir = process.env.HOME || os.homedir();
 
 const includeRoots = [
@@ -198,8 +199,8 @@ async function getLaunchdSummary() {
 }
 
 async function getSchedulerResultSummary() {
-  const state = await readJsonIfExists(path.join(projectRoot, "data", "state.json"), {});
-  const latestReport = await readJsonIfExists(path.join(projectRoot, "data", "reports", "latest_weekly_report.json"), {});
+  const state = await readJsonIfExists(resolveDataFile("state.json"), {});
+  const latestReport = await readJsonIfExists(resolveDataFile("reports/latest_weekly_report.json"), {});
   const preflight = await readJsonIfExists(path.join(homeDir, ".autolecture", "reports", "latest_preflight_report.json"), {});
 
   return {

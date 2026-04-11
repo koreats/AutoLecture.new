@@ -2,15 +2,15 @@ const fs = require("fs/promises");
 const path = require("path");
 const { chromium } = require("playwright");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "..", "modules", "config_loader.js"));
 const selectors = require(path.join(__dirname, "..", "config", "selectors.json"));
 const telegram = require(path.join(__dirname, "..", "modules", "telegram_handler.js"));
 const { filterValidCookies, hasValidSession } = require(path.join(__dirname, "..", "modules", "cookie_utils.js"));
+const { resolveDataFile, resolveSettingsPath } = require(path.join(__dirname, "..", "modules", "profile_manager.js"));
 
-const projectRoot = path.resolve(__dirname, "..");
-const defaultCookiesPath = path.join(projectRoot, "data", "cookies.json");
-const authPendingPath = path.join(projectRoot, "data", "auth_pending.json");
-const authConfirmedPath = path.join(projectRoot, "data", "auth_confirmed.json");
+const defaultCookiesPath = resolveDataFile("cookies.json");
+const authPendingPath = resolveDataFile("auth_pending.json");
+const authConfirmedPath = resolveDataFile("auth_confirmed.json");
 const lmsDashboardUrl = settings.site.lms_lecture_url;
 const kakaoAuthKeyword = settings.auth?.kakao_auth_keyword || "인증완료";
 const kakaoCompletionTimeoutMs = settings.auth?.kakao_completion_timeout_ms ?? 300000;
@@ -30,7 +30,7 @@ async function ensureDir(dirPath) {
 function getBrowserProfileDir(profileKey = "playback") {
   const configKey = `profile_dir_${profileKey}`;
   const configuredProfileDir = settings.browser[configKey] || settings.browser.profile_dir;
-  return path.join(projectRoot, configuredProfileDir);
+  return resolveSettingsPath(configuredProfileDir);
 }
 
 async function saveCookies(context, cookiesPath = defaultCookiesPath) {
