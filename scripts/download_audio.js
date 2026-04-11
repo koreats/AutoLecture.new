@@ -611,6 +611,8 @@ async function processLecture(session, subject, entry, options = {}) {
 async function runDownloadBatch(options = {}) {
   const force = options.force === true;
   const targetWeekNo = Number(options.weekNo || defaultWeekNo);
+  const profileKey = options.profileKey || "playback";
+  const owner = options.owner || profileKey;
   const subjectFilter = Array.isArray(options.subjectFilter)
     ? options.subjectFilter
     : null;
@@ -620,7 +622,7 @@ async function runDownloadBatch(options = {}) {
   const failures = [];
   const startedAt = Date.now();
 
-  if (!hasValidSession(storedCookies)) {
+  if (owner !== "worker" && !hasValidSession(storedCookies)) {
     return {
       ok: false,
       login_required: true,
@@ -631,7 +633,9 @@ async function runDownloadBatch(options = {}) {
   try {
     session = await ensureAuthenticatedSession({
       allowAutoLogin: false,
-      acceptDownloads: true
+      acceptDownloads: true,
+      profileKey,
+      owner
     });
   } catch (error) {
     if (error instanceof SessionExpiredError) {

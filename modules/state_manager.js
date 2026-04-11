@@ -4,6 +4,7 @@ const path = require("path");
 const projectRoot = path.resolve(__dirname, "..");
 const settingsPath = path.join(projectRoot, "config", "settings.json");
 const statePath = path.join(projectRoot, "data", "state.json");
+let mutationChain = Promise.resolve();
 
 function loadSettings() {
   try {
@@ -23,7 +24,8 @@ function createDefaultState() {
     current_lecture: null,
     completed: [],
     last_error: null,
-    updated_at: new Date().toISOString()
+    updated_at: new Date().toISOString(),
+    lanes: null
   };
 }
 
@@ -37,8 +39,24 @@ function normalizeState(value = {}) {
     ...defaultState,
     ...value,
     completed: Array.isArray(value.completed) ? value.completed : defaultState.completed,
+    lanes: value.lanes && typeof value.lanes === "object" && !Array.isArray(value.lanes)
+      ? value.lanes
+      : null,
     updated_at: value.updated_at || new Date().toISOString()
   };
+}
+
+function enqueueMutation(work) {
+  const next = mutationChain.then(work, work);
+  mutationChain = next.catch(() => {});
+  return next;
+}
+
+async function writeState(nextState) {
+  const normalized = normalizeState(nextState);
+  await ensureParentDir(statePath);
+  await fs.writeFile(statePath, `${JSON.stringify(normalized, null, 2)}\n`, "utf8");
+  return normalized;
 }
 
 async function load() {
@@ -54,37 +72,71 @@ async function load() {
 }
 
 async function save(nextState) {
-  const normalized = normalizeState(nextState);
-  await ensureParentDir(statePath);
-  await fs.writeFile(statePath, `${JSON.stringify(normalized, null, 2)}\n`, "utf8");
-  return normalized;
+  return enqueueMutation(() => writeState(nextState));
 }
 
 async function update(patch) {
-  const current = await load();
-  return save({
-    ...current,
-    ...patch,
-    updated_at: new Date().toISOString()
+  return enqueueMutation(async () => {
+    const current = await load();
+    return writeState({
+      ...current,
+      ...patch,
+      updated_at: new Date().toISOString()
+    });
   });
 }
 
 async function addCompleted(entry) {
-  const current = await load();
-  return save({
-    ...current,
-    completed: [
-      ...current.completed,
-      {
-        ...entry,
-        completed_at: entry?.completed_at || new Date().toISOString()
-      }
-    ]
+  return enqueueMutation(async () => {
+    const current = await load();
+    return writeState({
+      ...current,
+      completed: [
+        ...current.completed,
+        {
+          ...entry,
+          completed_at: entry?.completed_at || new Date().toISOString()
+        }
+      ]
+    });
+  });
+}
+
+async function updateLane(laneKey, patch) {
+  return enqueueMutation(async () => {
+    const current = await load();
+    const lanes = current.lanes && typeof current.lanes === "object" && !Array.isArray(current.lanes)
+      ? { ...current.lanes }
+      : {};
+
+    lanes[laneKey] = {
+      ...(lanes[laneKey] || {}),
+      ...patch,
+      updated_at: new Date().toISOString()
+    };
+
+    const legacyPatch = {};
+    if (laneKey === "playback" && Object.prototype.hasOwnProperty.call(patch, "current_subject")) {
+      legacyPatch.current_subject = patch.current_subject;
+    }
+    if (laneKey === "playback" && Object.prototype.hasOwnProperty.call(patch, "current_lecture")) {
+      legacyPatch.current_lecture = patch.current_lecture;
+    }
+    if (patch.status === "failed" && patch.error) {
+      legacyPatch.last_error = `${laneKey}: ${patch.error}`;
+    }
+
+    return writeState({
+      ...current,
+      ...legacyPatch,
+      lanes,
+      updated_at: new Date().toISOString()
+    });
   });
 }
 
 async function reset() {
-  return save(createDefaultState());
+  return enqueueMutation(() => writeState(createDefaultState()));
 }
 
 function getStatePath() {
@@ -98,5 +150,6 @@ module.exports = {
   load,
   reset,
   save,
-  update
+  update,
+  updateLane
 };

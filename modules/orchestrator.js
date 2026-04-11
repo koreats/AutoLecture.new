@@ -12,6 +12,7 @@ const { SessionExpiredError, runPlayback, ensureAuthenticatedSession } = require
 const { runDownloadBatch } = require(path.join(__dirname, "..", "scripts", "download_audio.js"));
 const { buildCalendarRegistrationTelegramMessage, runNoticeCollection } = require(path.join(__dirname, "..", "scripts", "collect_notices.js"));
 const { runMaterialCollection } = require(path.join(__dirname, "..", "scripts", "collect_materials.js"));
+const laneScheduler = require(path.join(__dirname, "lane_scheduler.js"));
 const { cleanupWeekArtifacts } = require(path.join(__dirname, "file_cleanup.js"));
 const { generateLectureNote, validateMarkdown } = require(path.join(__dirname, "note_generator.js"));
 const { uploadNoteHierarchy, uploadSchedulerReport } = require(path.join(__dirname, "notion_uploader.js"));
@@ -254,6 +255,7 @@ function createBaseReportData({
     notice_url: null,
     materials_url: null,
     next_run_label: `${Math.min(resolvedWeekNo + 1, settings.course.total_weeks)}주차 (${settings.schedule.cron_description})`,
+    laneTimings: null,
     status: "failed",
     status_level: "failed",
     status_label: "실패",
@@ -311,22 +313,38 @@ async function runOptionalStage({
   weekNo,
   dryRun,
   runner,
-  fallback
+  fallback,
+  logPayload = {}
 }) {
-  await logStage(stage, "entered", { weekNo });
+  await logStage(stage, "entered", { weekNo, ...logPayload });
   await updateState({ current_stage: stage }, dryRun);
 
   try {
     const result = await runner();
-    await logStage(stage, "completed", result);
+    await logStage(stage, "completed", { ...result, ...logPayload });
     return result;
   } catch (error) {
     const failure = createStageFailureResult(stage, error, fallback(error));
-    await logStage(stage, "failed", failure);
+    await logStage(stage, "failed", { ...failure, ...logPayload });
     await updateState({ last_error: `${stage}: ${error.message}` }, dryRun);
     await telegram.send(`⚠️ ${stageLabel} 실패: ${error.message}\n다음 단계로 넘어갑니다.`, { dryRun });
     return failure;
   }
+}
+
+function getLaneTimingStats(reportData = {}) {
+  const laneTimings = reportData.laneTimings || {};
+  const playbackMs = Number(laneTimings.playback?.elapsed_ms || 0);
+  const workerMs = Number(laneTimings.worker?.elapsed_ms || 0);
+  const totalMs = Number(laneTimings.total_ms || 0);
+  const overlapMs = Math.max(0, (playbackMs + workerMs) - totalMs);
+
+  return {
+    totalMs,
+    playbackMs,
+    workerMs,
+    overlapMs
+  };
 }
 
 async function logStage(stage, status, payload = {}) {
@@ -347,6 +365,13 @@ async function updateState(patch, dryRun) {
     return;
   }
   await state.update(patch);
+}
+
+async function updateLaneState(laneKey, patch, dryRun) {
+  if (dryRun) {
+    return;
+  }
+  await state.updateLane(laneKey, patch);
 }
 
 async function updateSettingsCurrentWeek(currentWeek) {
@@ -1296,6 +1321,8 @@ function buildFinalTelegramMessage(reportData, dryRun) {
   const noticeDescription = describeNoticeStage(noticeStage, simulationSuffix(dryRun));
   const materialDescription = describeMaterialsStage(materialStage, simulationSuffix(dryRun));
   const calendarDescription = describeCalendarStage(calendarStage, simulationSuffix(dryRun));
+  const laneTiming = getLaneTimingStats(reportData);
+  const laneTimingLine = `⏱️ 실행 시간: 전체 ${formatDuration(laneTiming.totalMs)} (재생 ${formatDuration(laneTiming.playbackMs)} / 작업 ${formatDuration(laneTiming.workerMs)} / 겹침 ${formatDuration(laneTiming.overlapMs)})`;
 
   if (reportData.status_level === "partial") {
     const lines = [
@@ -1317,6 +1344,7 @@ function buildFinalTelegramMessage(reportData, dryRun) {
     lines.push(`${calendarStage.status === "created" ? "✅" : calendarStage.status === "duplicate_skipped" ? "ℹ️" : "⚠️"} 캘린더: ${calendarDescription.detail}`);
     lines.push(`${materialStage.status === "partial" || materialStage.status === "failed" ? "⚠️" : "✅"} 강의자료: ${materialDescription.label} (${materialDescription.detail})`);
     lines.push(`${reportData.cleanup_failures.length ? "⚠️" : "✅"} 파일 정리: ${reportData.cleanup_result.summary || "미실행"}${reportData.cleanup_failures.length ? ` (${summarizeFailures(reportData.cleanup_failures, formatStageFailureLabel, 1)})` : ""}`);
+    lines.push(laneTimingLine);
     lines.push("");
     if (reportData.week_detection_warning) {
       lines.push(`⚠️ ${reportData.week_detection_warning}`);
@@ -1344,6 +1372,7 @@ function buildFinalTelegramMessage(reportData, dryRun) {
     `✅ 캘린더: ${calendarDescription.detail}`,
     `✅ 강의자료: ${materialDescription.detail}`,
     `✅ 파일 정리: ${reportData.cleanup_result.summary || "미실행"}`,
+    laneTimingLine,
     "",
     `📊 리포트: ${dryRun ? formatDryRunUrl(reportData.report_url) : reportData.report_url}`,
     `📚 학습노트: ${dryRun ? formatDryRunUrl(reportData.notes_url) : reportData.notes_url}`,
@@ -1363,6 +1392,7 @@ function buildWeeklyReportMarkdown(reportData) {
   const noticeDescription = describeNoticeStage(noticeStage, suffix);
   const materialDescription = describeMaterialsStage(materialStage, suffix);
   const calendarDescription = describeCalendarStage(calendarStage, suffix);
+  const laneTiming = getLaneTimingStats(reportData);
   const statusRows = [
     ["항목", "상태", "상세"],
     ["로그인", reportData.status === "failed" ? "❌ 실패" : "✅ 성공", reportData.login_label],
@@ -1427,6 +1457,14 @@ function buildWeeklyReportMarkdown(reportData) {
     "",
     "### 체크리스트",
     table,
+    "",
+    "### 병렬 실행 통계",
+    `- 전체 소요: ${laneTiming.totalMs}ms (${formatDuration(laneTiming.totalMs)})`,
+    `- Playback 레인: ${laneTiming.playbackMs}ms (${formatDuration(laneTiming.playbackMs)})`,
+    `- Worker 레인: ${laneTiming.workerMs}ms (${formatDuration(laneTiming.workerMs)})`,
+    `- 병렬 겹침: ${laneTiming.overlapMs}ms`,
+    "- Worker 작업 순서: download → notices → materials",
+    "- 인증 방식: playback: 직접 로그인, worker: auth_coordinator 대기",
     "",
     "### 오류 및 복구",
     ...renderedFailureLines,
@@ -1546,7 +1584,8 @@ async function incrementWeek(weekNo, dryRun) {
     current_subject: null,
     current_lecture: null,
     current_stage: null,
-    last_error: null
+    last_error: null,
+    lanes: null
   });
   await updateSettingsCurrentWeek(persistedWeek);
   if (weekNo >= totalWeeks) {
@@ -1600,49 +1639,64 @@ async function runOrchestrator(options = {}) {
     await logStage("login", "completed", loginResult);
     await telegram.send(`${weekNo}주차 강의 수강을 시작합니다`, { dryRun });
 
-    fatalStage = "playback";
-    await logStage("playback", "entered", { weekNo });
-    await updateState({ current_stage: "playback" }, dryRun);
-    const playbackResult = dryRun
-      ? {
-        ok: true,
-        weekNo,
-        totalPlayedCount: expectedLectureCount,
-        totalSkippedCount: 0,
-        totalFailedCount: 0,
-        failures: [],
-        missingLectures: [],
-        elapsedMs: 0,
-        runLogPath: null
+    fatalStage = "parallel-lanes";
+    await logStage("parallel-lanes", "entered", { weekNo });
+    await updateState({
+      current_stage: "parallel-lanes",
+      lanes: {
+        playback: { status: "pending" },
+        worker: { status: "pending" }
       }
-      : await runPlayback({ weekNo, sendTelegram: true, allowAutoLogin });
+    }, dryRun);
+    const laneResult = await laneScheduler.run({
+      weekNo,
+      dryRun,
+      allowAutoLogin,
+      sendTelegram: true,
+      expectedLectureCount,
+      runPlaybackFn: runPlayback,
+      runDownloadFn: (opts) => runDownloadBatch(opts),
+      runNoticesFn: (opts) => runNoticeCollection(opts),
+      runMaterialsFn: (opts) => runMaterialCollection(opts),
+      logStageFn: logStage,
+      updateStateFn: updateState,
+      updateLaneFn: (laneKey, patch) => updateLaneState(laneKey, patch, dryRun)
+    });
     if (dryRun) {
       await sendDryRunPlaybackMessages(weekNo);
     }
-    await logStage("playback", "completed", playbackResult);
-
-    const downloadResult = await runOptionalStage({
-      stage: "download",
-      stageLabel: "MP3 다운로드",
-      weekNo,
-      dryRun,
-      runner: async () => (dryRun
-        ? { ok: true, success_count: expectedLectureCount, failure_count: 0, results: [], failures: [] }
-        : runDownloadBatch({ weekNo })),
-      fallback: (error) => ({
-        success_count: 0,
-        failure_count: expectedLectureCount,
-        results: [],
-        failures: [{ error: error.message }]
-      })
+    await logStage("parallel-lanes", "completed", {
+      playback_ok: laneResult.playbackResult.ok !== false,
+      worker_download_ok: laneResult.workerResults.download?.ok !== false,
+      worker_notices_ok: laneResult.workerResults.notices?.ok !== false,
+      worker_materials_ok: laneResult.workerResults.materials?.ok !== false,
+      total_ms: laneResult.laneTimings.total_ms
     });
+
+    const { timing: playbackTiming, ...playbackResult } = laneResult.playbackResult;
+    const { timing: workerTiming, ...workerResults } = laneResult.workerResults;
+    const downloadResult = workerResults.download || {
+      ok: false,
+      success_count: 0,
+      failure_count: 0,
+      results: [],
+      failures: []
+    };
+    const noticeResult = workerResults.notices || { ok: false, newNoticeCount: 0 };
+    const materialResult = workerResults.materials || { ok: false, newMaterialCount: 0 };
 
     const whisperResult = await runOptionalStage({
       stage: "whisper",
       stageLabel: "Whisper 전사",
       weekNo,
       dryRun,
-      runner: async () => runWhisperStage(weekNo, dryRun),
+      logPayload: { lane: "post" },
+      runner: async () => {
+        if (playbackResult.ok === false) {
+          throw new Error("Playback lane failed; skipping Whisper stage");
+        }
+        return runWhisperStage(weekNo, dryRun);
+      },
       fallback: () => ({
         file_count: 0,
         saved_count: 0,
@@ -1655,12 +1709,21 @@ async function runOrchestrator(options = {}) {
       stageLabel: "강의노트 생성/업로드",
       weekNo,
       dryRun,
-      runner: async () => generateAndUploadNotes(weekNo, {
-        dryRun,
-        stageTimeoutMs: settings.llm?.notes_stage_timeout_ms || 1800000,
-        noteGenerationTimeoutMs: settings.llm?.note_generation_timeout_ms || 180000,
-        notionUploadTimeoutMs: settings.notion?.note_upload_timeout_ms || 120000
-      }),
+      logPayload: { lane: "post" },
+      runner: async () => {
+        if (playbackResult.ok === false) {
+          throw new Error("Playback lane failed; skipping note generation");
+        }
+        if (whisperResult.ok === false) {
+          throw new Error("Whisper stage failed; skipping note generation");
+        }
+        return generateAndUploadNotes(weekNo, {
+          dryRun,
+          stageTimeoutMs: settings.llm?.notes_stage_timeout_ms || 1800000,
+          noteGenerationTimeoutMs: settings.llm?.note_generation_timeout_ms || 180000,
+          notionUploadTimeoutMs: settings.notion?.note_upload_timeout_ms || 120000
+        });
+      },
       fallback: (error) => ({
         successCount: 0,
         failureCount: expectedLectureCount,
@@ -1668,36 +1731,6 @@ async function runOrchestrator(options = {}) {
         notesUrl: null,
         uploadResults: [],
         bySubject: []
-      })
-    });
-
-    const noticeResult = await runOptionalStage({
-      stage: "notices",
-      stageLabel: "공지 수집/캘린더 연동",
-      weekNo,
-      dryRun,
-      runner: async () => runNoticeCollection({ weekNo, dryRun, sendTelegram: !dryRun, allowAutoLogin }),
-      fallback: () => ({
-        newNoticeCount: 0,
-        importantCount: 0,
-        noticesPageUrl: null,
-        calendarSummary: [],
-        calendarResults: []
-      })
-    });
-
-    const materialResult = await runOptionalStage({
-      stage: "materials",
-      stageLabel: "강의자료 수집/인덱싱",
-      weekNo,
-      dryRun,
-      runner: async () => runMaterialCollection({ weekNo, dryRun, sendTelegram: false, mode: dryRun ? "dry-run" : "weekly", allowAutoLogin }),
-      fallback: () => ({
-        newMaterialCount: 0,
-        indexedCount: 0,
-        driveUploadedCount: 0,
-        materialsPageUrl: null,
-        collected: []
       })
     });
 
@@ -1710,7 +1743,7 @@ async function runOrchestrator(options = {}) {
     }
 
     fatalStage = "verify";
-    await logStage("verify", "entered", { weekNo });
+    await logStage("verify", "entered", { weekNo, lane: "post" });
     await updateState({ current_stage: "verify" }, dryRun);
     const playbackVerified = dryRun ? { count: playbackResult.totalPlayedCount } : await verifyPlayback(weekNo);
     const audioVerified = dryRun ? { count: expectedLectureCount, validCount: expectedLectureCount } : await verifyAudio(weekNo);
@@ -1719,13 +1752,14 @@ async function runOrchestrator(options = {}) {
     const notionVerified = dryRun
       ? { expected: expectedLectureCount, verified: expectedLectureCount, ok: true }
       : await verifyNotionUpload(weekNo, expectedLectureCount);
-    await logStage("verify", "completed", { playbackVerified, audioVerified, transcriptVerified, noteVerified, notionVerified });
+    await logStage("verify", "completed", { playbackVerified, audioVerified, transcriptVerified, noteVerified, notionVerified, lane: "post" });
 
     const cleanupResult = await runOptionalStage({
       stage: "cleanup",
       stageLabel: "파일 정리",
       weekNo,
       dryRun,
+      logPayload: { lane: "post" },
       runner: async () => cleanupWeekArtifacts({ weekNo, noteResult, dryRun }),
       fallback: (error) => ({
         summary: `파일 정리 실패: ${error.message}`,
@@ -1766,6 +1800,7 @@ async function runOrchestrator(options = {}) {
       startedAtLabel: toLocalLabel(startedAt),
       endedAtLabel: toLocalLabel(endedAt),
       elapsedMs: endedAt.getTime() - startedAt.getTime(),
+      laneTimings: laneResult.laneTimings,
       login_label: loginResult.label,
       playback_result: playbackResult,
       playback_verified: playbackVerified,

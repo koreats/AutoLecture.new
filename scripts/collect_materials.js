@@ -973,6 +973,8 @@ async function runMaterialCollection(options = {}) {
   const dryRun = options.dryRun === true;
   const sendTelegram = options.sendTelegram !== false;
   const allowAutoLogin = options.allowAutoLogin !== false;
+  const profileKey = options.profileKey || "playback";
+  const owner = options.owner || profileKey;
   const notionWrite = parseBooleanOption(options.notionWrite, true);
   const historyWrite = parseBooleanOption(options.historyWrite, true);
   const ignoreHistory = parseBooleanOption(options.ignoreHistory, false);
@@ -1038,7 +1040,12 @@ async function runMaterialCollection(options = {}) {
       const cachedProcessed = await processCollectedMaterials(cachedPayload.materials, { driveMode });
       processedCollected.push(...cachedProcessed);
     } else {
-      session = await ensureAuthenticatedSession({ acceptDownloads: true, allowAutoLogin });
+      session = await ensureAuthenticatedSession({
+        acceptDownloads: true,
+        allowAutoLogin,
+        profileKey,
+        owner
+      });
       for (const subject of subjectTargets) {
         let materials = [];
         let subjectSucceeded = false;
@@ -1063,7 +1070,12 @@ async function runMaterialCollection(options = {}) {
           } else {
             await saveCookies(session.context).catch(() => {});
             await session.context.close().catch(() => {});
-            session = await ensureAuthenticatedSession({ acceptDownloads: true, allowAutoLogin });
+            session = await ensureAuthenticatedSession({
+              acceptDownloads: true,
+              allowAutoLogin,
+              profileKey,
+              owner
+            });
             try {
               materials = await collectNewMaterialsForSubject(session.page, subject, historyMap, {
                 materialId: materialIdFilter,

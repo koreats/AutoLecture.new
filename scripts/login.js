@@ -8,8 +8,7 @@ const telegram = require(path.join(__dirname, "..", "modules", "telegram_handler
 const { filterValidCookies, hasValidSession } = require(path.join(__dirname, "..", "modules", "cookie_utils.js"));
 
 const projectRoot = path.resolve(__dirname, "..");
-const browserProfileDir = path.join(projectRoot, settings.browser.profile_dir);
-const cookiesPath = path.join(projectRoot, "data", "cookies.json");
+const defaultCookiesPath = path.join(projectRoot, "data", "cookies.json");
 const authPendingPath = path.join(projectRoot, "data", "auth_pending.json");
 const authConfirmedPath = path.join(projectRoot, "data", "auth_confirmed.json");
 const lmsDashboardUrl = settings.site.lms_lecture_url;
@@ -17,11 +16,24 @@ const kakaoAuthKeyword = settings.auth?.kakao_auth_keyword || "인증완료";
 const kakaoCompletionTimeoutMs = settings.auth?.kakao_completion_timeout_ms ?? 300000;
 const kakaoAuthMaxAttempts = 3;
 
+class AuthDeniedError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "AuthDeniedError";
+  }
+}
+
 async function ensureDir(dirPath) {
   await fs.mkdir(dirPath, { recursive: true });
 }
 
-async function saveCookies(context) {
+function getBrowserProfileDir(profileKey = "playback") {
+  const configKey = `profile_dir_${profileKey}`;
+  const configuredProfileDir = settings.browser[configKey] || settings.browser.profile_dir;
+  return path.join(projectRoot, configuredProfileDir);
+}
+
+async function saveCookies(context, cookiesPath = defaultCookiesPath) {
   const cookies = await context.cookies();
   const validCookies = filterValidCookies(cookies);
   await ensureDir(path.dirname(cookiesPath));
@@ -216,8 +228,16 @@ async function waitForKakaoConfirmation() {
   }
 }
 
-async function main() {
-  const context = await chromium.launchPersistentContext(browserProfileDir, {
+async function main(options = {}) {
+  const profileKey = options.profileKey || "playback";
+  const owner = options.owner || profileKey;
+  if (owner === "worker") {
+    throw new AuthDeniedError("Worker lane is not allowed to perform interactive login");
+  }
+
+  const profileDir = options.profileDir || getBrowserProfileDir(profileKey);
+  const cookiesPath = options.cookiesPath || defaultCookiesPath;
+  const context = await chromium.launchPersistentContext(profileDir, {
     headless: settings.browser.headless,
     viewport: {
       width: settings.browser.viewport_width,
@@ -277,7 +297,7 @@ async function main() {
     await page.waitForTimeout(settings.browser.wait_after_navigation_ms);
     console.log(`LMS dashboard ready: ${page.url()}`);
 
-    await saveCookies(context);
+    await saveCookies(context, cookiesPath);
     console.log("Login OK");
   } finally {
     await context.close();
@@ -292,5 +312,6 @@ if (require.main === module) {
 }
 
 module.exports = {
+  AuthDeniedError,
   main
 };

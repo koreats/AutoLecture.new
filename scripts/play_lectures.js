@@ -11,12 +11,12 @@ const {
   filterValidCookies,
   hasValidSession
 } = require(path.join(__dirname, "..", "modules", "cookie_utils.js"));
+const authCoordinator = require(path.join(__dirname, "..", "modules", "auth_coordinator.js"));
+const profileLockManager = require(path.join(__dirname, "..", "modules", "profile_lock.js"));
 const login = require(path.join(__dirname, "login.js"));
 const { captureNavigationFailure } = require(path.join(__dirname, "..", "modules", "navigation_diagnostics.js"));
 
 const projectRoot = path.resolve(__dirname, "..");
-const browserProfileDir = path.join(projectRoot, settings.browser.profile_dir);
-const browserProfileLockPath = path.join(projectRoot, "data", "browser_profile.lock");
 const cookiesPath = path.join(projectRoot, "data", "cookies.json");
 const logDir = path.join(projectRoot, settings.logging.log_dir);
 const screenshotDir = path.join(projectRoot, settings.browser.screenshot_dir);
@@ -237,43 +237,25 @@ function findSubjectById(subjectId) {
   return settings.subjects.find((subject) => subject.id === subjectId) || null;
 }
 
-async function acquireBrowserProfileLock(timeoutMs = 180000) {
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < timeoutMs) {
-    try {
-      await fs.mkdir(path.dirname(browserProfileLockPath), { recursive: true });
-      const handle = await fs.open(browserProfileLockPath, "wx");
-      await handle.writeFile(`${process.pid}\n${new Date().toISOString()}\n`, "utf8");
-      return handle;
-    } catch (error) {
-      if (error?.code !== "EEXIST") {
-        throw error;
-      }
-      await delay(1000);
-    }
-  }
-  throw new Error("Timed out waiting for browser profile lock");
+function getBrowserProfileDir(profileKey = "playback") {
+  const configKey = `profile_dir_${profileKey}`;
+  const configuredProfileDir = settings.browser[configKey] || settings.browser.profile_dir;
+  return path.join(projectRoot, configuredProfileDir);
 }
 
-async function releaseBrowserProfileLock(handle) {
-  if (!handle) {
-    return;
-  }
-  await handle.close().catch(() => {});
-  await fs.unlink(browserProfileLockPath).catch(() => {});
-}
-
-async function clearBrowserSingletonFiles() {
+async function clearBrowserSingletonFiles(profileDir) {
   for (const fileName of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) {
-    await fs.unlink(path.join(browserProfileDir, fileName)).catch(() => {});
+    await fs.unlink(path.join(profileDir, fileName)).catch(() => {});
   }
 }
 
 async function launchContext(options = {}) {
-  const profileLock = await acquireBrowserProfileLock();
+  const profileKey = options.profileKey || "playback";
+  const profileDir = getBrowserProfileDir(profileKey);
+  const profileHandle = await profileLockManager.acquire(profileKey);
   try {
-    await clearBrowserSingletonFiles();
-    const context = await chromium.launchPersistentContext(browserProfileDir, {
+    await clearBrowserSingletonFiles(profileDir);
+    const context = await chromium.launchPersistentContext(profileDir, {
       headless: settings.browser.headless,
       acceptDownloads: options.acceptDownloads === true,
       viewport: {
@@ -287,14 +269,14 @@ async function launchContext(options = {}) {
       try {
         await originalClose();
       } finally {
-        await releaseBrowserProfileLock(profileLock);
+        await profileLockManager.release(profileKey, profileHandle);
       }
     };
 
     await applyCookies(context);
     return context;
   } catch (error) {
-    await releaseBrowserProfileLock(profileLock);
+    await profileLockManager.release(profileKey, profileHandle);
     throw error;
   }
 }
@@ -372,15 +354,35 @@ async function ensureAuthenticatedSession(options = {}) {
   const allowAutoLogin = options.allowAutoLogin !== false;
   const loginConfirmationMode = options.loginConfirmationMode;
   const acceptDownloads = options.acceptDownloads === true;
+  const profileKey = options.profileKey || "playback";
+  const owner = options.owner || profileKey;
+  const profileDir = getBrowserProfileDir(profileKey);
   const storedCookies = await readCookiesFile();
-  let context = await launchContext({ acceptDownloads });
+  let context = await launchContext({ acceptDownloads, profileKey });
   let page = await getPrimaryPage(context);
 
   if (await goToDashboard(page).catch(() => false)) {
-    return { context, page };
+    return { context, page, profileKey };
   }
 
   await context.close().catch(() => {});
+
+  if (owner === "worker") {
+    console.log("[worker] Session expired, waiting for playback lane to refresh auth...");
+    const waitResult = await authCoordinator.waitForAuth(120000);
+    console.log(`[worker] Auth refresh ${waitResult.waited ? "waited and completed" : "already done"}: ${waitResult.refreshedAt}`);
+
+    context = await launchContext({ acceptDownloads, profileKey });
+    page = await getPrimaryPage(context);
+
+    if (await goToDashboard(page).catch(() => false)) {
+      return { context, page, profileKey };
+    }
+
+    await context.close().catch(() => {});
+    throw new SessionExpiredError("Worker: session still invalid after auth refresh wait");
+  }
+
   if (!allowAutoLogin) {
     const sessionState = hasValidSession(storedCookies)
       ? "session cookie exists but LMS rejected it"
@@ -388,13 +390,23 @@ async function ensureAuthenticatedSession(options = {}) {
     throw new SessionExpiredError(`Stored cookies are not valid; login is required (${sessionState})`);
   }
 
+  authCoordinator.startRefresh();
   const previousConfirmationMode = process.env.LOGIN_CONFIRMATION_MODE;
   try {
     if (loginConfirmationMode) {
       process.env.LOGIN_CONFIRMATION_MODE = loginConfirmationMode;
     }
 
-    await login.main();
+    await login.main({
+      profileKey,
+      profileDir,
+      cookiesPath,
+      owner
+    });
+    authCoordinator.completeRefresh();
+  } catch (loginError) {
+    authCoordinator.failRefresh(loginError);
+    throw loginError;
   } finally {
     if (loginConfirmationMode) {
       if (previousConfirmationMode === undefined) {
@@ -405,7 +417,7 @@ async function ensureAuthenticatedSession(options = {}) {
     }
   }
 
-  context = await launchContext({ acceptDownloads });
+  context = await launchContext({ acceptDownloads, profileKey });
   page = await getPrimaryPage(context);
 
   if (!(await goToDashboard(page).catch(() => false))) {
@@ -413,14 +425,16 @@ async function ensureAuthenticatedSession(options = {}) {
     throw new Error("Login session is not valid after login.js completed");
   }
 
-  return { context, page };
+  return { context, page, profileKey };
 }
 
 async function refreshAuthenticatedSession(session) {
   if (session?.context) {
     await session.context.close().catch(() => {});
   }
-  return ensureAuthenticatedSession();
+  return ensureAuthenticatedSession({
+    profileKey: session?.profileKey || "playback"
+  });
 }
 
 async function openSubjectLectureRoom(page, subject) {
@@ -986,6 +1000,132 @@ async function playLectureOnce(session, subject, lectureNo) {
   };
 }
 
+async function returnToLectureList(page) {
+  await ensureSessionAlive(page);
+
+  const currentWeekVisible = await hasVisible(page.locator(selectors.lecture_list.week_row));
+  const currentLectureCount = await page.locator(selectors.lecture_list.lecture_item).count().catch(() => 0);
+  if (currentWeekVisible && currentLectureCount >= settings.course.lectures_per_week) {
+    const weekSelected = await selectWeek(page, getActiveWeekNo());
+    if (!weekSelected) {
+      throw new Error(`Failed to re-select week ${getActiveWeekNo()} while returning to lecture list`);
+    }
+    await waitForWeekLectureList(page, getActiveWeekNo());
+    return;
+  }
+
+  if (selectors.lecture_list.lecture_room_menu) {
+    const lectureRoomMenu = page.locator(selectors.lecture_list.lecture_room_menu).first();
+    const menuVisible = await lectureRoomMenu.isVisible().catch(() => false);
+
+    if (menuVisible) {
+      await randomDelay();
+      await Promise.allSettled([
+        page.waitForLoadState("domcontentloaded", {
+          timeout: 30000
+        }),
+        lectureRoomMenu.click()
+      ]);
+
+      await waitForPageReady(page, selectors.lecture_list.week_row);
+      await ensureSessionAlive(page);
+
+      const weekSelected = await selectWeek(page, getActiveWeekNo());
+      if (!weekSelected) {
+        throw new Error(`Failed to select week ${getActiveWeekNo()} after lecture room menu navigation`);
+      }
+
+      await waitForWeekLectureList(page, getActiveWeekNo());
+      return;
+    }
+  }
+
+  await page.goBack({
+    waitUntil: "domcontentloaded",
+    timeout: 30000
+  }).catch(() => {});
+  await waitForPageReady(page, selectors.lecture_list.lecture_item);
+  await ensureSessionAlive(page);
+
+  const weekSelected = await selectWeek(page, getActiveWeekNo());
+  if (!weekSelected) {
+    throw new Error(`Failed to select week ${getActiveWeekNo()} after browser back navigation`);
+  }
+
+  await waitForWeekLectureList(page, getActiveWeekNo());
+}
+
+async function playLectureInRoom(session, subject, lectureNo) {
+  const lectureStartedAt = Date.now();
+  const lectureEntry = await getLectureEntry(session.page, lectureNo);
+
+  await logRunEvent("lecture_started", {
+    subject_id: subject.id,
+    subject_name: subject.name,
+    lecture_no: lectureNo,
+    lecture_title: lectureEntry.title,
+    initial_percent: lectureEntry.percent,
+    initial_status_text: lectureEntry.statusText,
+    start_time_text: lectureEntry.startTime,
+    end_time_text: lectureEntry.endTime
+  });
+
+  if (isLectureCompleted(lectureEntry)) {
+    const elapsedMs = Date.now() - lectureStartedAt;
+    await recordLectureCompletion(subject, lectureEntry, {
+      strategy: "already-complete",
+      elapsed_ms: elapsedMs,
+      progressState: {
+        percent: lectureEntry.percent,
+        statusText: lectureEntry.statusText
+      },
+      mediaState: {
+        timeText: lectureEntry.endTime || lectureEntry.startTime || null
+      }
+    });
+    await logRunEvent("lecture_skipped", {
+      subject_id: subject.id,
+      subject_name: subject.name,
+      lecture_no: lectureNo,
+      lecture_title: lectureEntry.title,
+      elapsed_ms: elapsedMs,
+      initial_percent: lectureEntry.percent,
+      initial_status_text: lectureEntry.statusText
+    });
+    return {
+      skipped: true,
+      lectureEntry,
+      elapsed_ms: elapsedMs
+    };
+  }
+
+  await clickLectureButton(session.page, lectureEntry);
+  const completionResult = await monitorLectureCompletion(session.page, lectureEntry);
+  completionResult.elapsed_ms = Date.now() - lectureStartedAt;
+  await recordLectureCompletion(subject, lectureEntry, completionResult);
+  await saveCookies(session.context);
+  await logRunEvent("lecture_completed", {
+    subject_id: subject.id,
+    subject_name: subject.name,
+    lecture_no: lectureNo,
+    lecture_title: lectureEntry.title,
+    elapsed_ms: completionResult.elapsed_ms,
+    completion_strategy: completionResult.strategy,
+    final_percent: completionResult.progressState?.percent ?? null,
+    final_status_text: completionResult.progressState?.statusText ?? null,
+    final_time_text: completionResult.mediaState?.timeText ?? null
+  });
+
+  await returnToLectureList(session.page);
+
+  return {
+    skipped: false,
+    lectureEntry,
+    completionResult,
+    elapsed_ms: completionResult.elapsed_ms
+  };
+}
+
 async function playLectureWithRetries(session, subject, lectureNo) {
   let activeSession = session;
   let lastError;
@@ -1001,7 +1141,7 @@ async function playLectureWithRetries(session, subject, lectureNo) {
     });
 
     try {
-      const result = await playLectureOnce(activeSession, subject, lectureNo);
+      const result = await playLectureInRoom(activeSession, subject, lectureNo);
       return {
         session: activeSession,
         result
@@ -1039,13 +1179,33 @@ async function playLectureWithRetries(session, subject, lectureNo) {
 
       if (error instanceof SessionExpiredError) {
         activeSession = await refreshAuthenticatedSession(activeSession);
+        await openSubjectLectureRoom(activeSession.page, subject);
+        const weekSelected = await selectWeek(activeSession.page, getActiveWeekNo());
+        if (!weekSelected) {
+          throw new Error(`Failed to select week ${getActiveWeekNo()} for ${subject.name} after re-authentication`);
+        }
+        await waitForWeekLectureList(activeSession.page, getActiveWeekNo());
       } else if (error instanceof PlaybackStalledError) {
         await activeSession.page.reload({
           waitUntil: "domcontentloaded",
           timeout: 60000
         }).catch(() => {});
+        const weekSelected = await selectWeek(activeSession.page, getActiveWeekNo()).catch(() => false);
+        if (!weekSelected) {
+          await openSubjectLectureRoom(activeSession.page, subject).catch(() => {});
+          const recoveredWeekSelected = await selectWeek(activeSession.page, getActiveWeekNo()).catch(() => false);
+          if (!recoveredWeekSelected) {
+            throw new Error(`Failed to restore week ${getActiveWeekNo()} after playback reload for ${subject.name}`);
+          }
+        }
+        await waitForWeekLectureList(activeSession.page, getActiveWeekNo()).catch(() => {});
       } else {
-        await goToDashboard(activeSession.page).catch(() => {});
+        await returnToLectureList(activeSession.page).catch(async () => {
+          await goToDashboard(activeSession.page).catch(() => {});
+          await openSubjectLectureRoom(activeSession.page, subject).catch(() => {});
+          await selectWeek(activeSession.page, getActiveWeekNo()).catch(() => {});
+          await waitForWeekLectureList(activeSession.page, getActiveWeekNo()).catch(() => {});
+        });
       }
 
       await delay(settings.retry.retry_delay_ms ?? 5000);
@@ -1070,6 +1230,23 @@ async function playSubjectLectures(session, subject) {
     week: getActiveWeekNo()
   });
 
+  try {
+    await openSubjectLectureRoom(activeSession.page, subject);
+  } catch (error) {
+    if (!(error instanceof SessionExpiredError)) {
+      throw error;
+    }
+
+    activeSession = await refreshAuthenticatedSession(activeSession);
+    await openSubjectLectureRoom(activeSession.page, subject);
+  }
+
+  const initialWeekSelected = await selectWeek(activeSession.page, getActiveWeekNo());
+  if (!initialWeekSelected) {
+    throw new Error(`Failed to select week ${getActiveWeekNo()} for ${subject.name}`);
+  }
+  await waitForWeekLectureList(activeSession.page, getActiveWeekNo());
+
   for (let lectureNo = 1; lectureNo <= settings.course.lectures_per_week; lectureNo += 1) {
     try {
       const outcome = await playLectureWithRetries(activeSession, subject, lectureNo);
@@ -1093,6 +1270,25 @@ async function playSubjectLectures(session, subject) {
         lecture_no: lectureNo,
         error: error.message
       });
+
+      try {
+        await openSubjectLectureRoom(activeSession.page, subject);
+        const weekSelected = await selectWeek(activeSession.page, getActiveWeekNo());
+        if (!weekSelected) {
+          throw new Error(`Failed to select week ${getActiveWeekNo()} for ${subject.name} during subject recovery`);
+        }
+        await waitForWeekLectureList(activeSession.page, getActiveWeekNo());
+      } catch (recoveryError) {
+        if (recoveryError instanceof SessionExpiredError) {
+          activeSession = await refreshAuthenticatedSession(activeSession);
+          await openSubjectLectureRoom(activeSession.page, subject);
+          const weekSelected = await selectWeek(activeSession.page, getActiveWeekNo());
+          if (!weekSelected) {
+            throw new Error(`Failed to select week ${getActiveWeekNo()} for ${subject.name} after subject recovery re-authentication`);
+          }
+          await waitForWeekLectureList(activeSession.page, getActiveWeekNo());
+        }
+      }
     }
   }
 
@@ -1229,6 +1425,8 @@ async function runPlayback(options = {}) {
   runtimeContext.weekNo = Number(options.weekNo || settings.course.current_week);
   runtimeContext.sendTelegram = options.sendTelegram !== false;
   const allowAutoLogin = options.allowAutoLogin !== false;
+  const profileKey = options.profileKey || "playback";
+  const owner = options.owner || profileKey;
   let session;
   let totalSkippedCount = 0;
   let totalPlayedCount = 0;
@@ -1251,7 +1449,11 @@ async function runPlayback(options = {}) {
       last_error: null
     });
 
-    session = await ensureAuthenticatedSession({ allowAutoLogin });
+    session = await ensureAuthenticatedSession({
+      allowAutoLogin,
+      profileKey,
+      owner
+    });
 
     for (const subject of settings.subjects) {
       await state.update({
@@ -1378,10 +1580,12 @@ module.exports = {
   main,
   monitorLectureCompletion,
   openSubjectLectureRoom,
+  playLectureInRoom,
   readLectureProgress,
   runPlayback,
   readMediaState,
   readLectureEntries,
+  returnToLectureList,
   saveCookies,
   selectWeek,
   startPlayback,

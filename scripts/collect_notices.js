@@ -1783,6 +1783,8 @@ async function runNoticeCollection(options = {}) {
   const dryRun = options.dryRun === true;
   const sendTelegram = options.sendTelegram !== false;
   const allowAutoLogin = options.allowAutoLogin !== false;
+  const profileKey = options.profileKey || "playback";
+  const owner = options.owner || profileKey;
   const processCalendar = parseBooleanOption(options.processCalendar, true);
   const notionWrite = parseBooleanOption(options.notionWrite, true);
   const historyWrite = parseBooleanOption(options.historyWrite, true);
@@ -1834,7 +1836,12 @@ async function runNoticeCollection(options = {}) {
       const cachedPayload = await loadCachedNoticePayload(inputCachePath);
       collected.push(...cachedPayload.notices);
     } else {
-      session = await ensureAuthenticatedSession({ acceptDownloads: true, allowAutoLogin });
+      session = await ensureAuthenticatedSession({
+        acceptDownloads: true,
+        allowAutoLogin,
+        profileKey,
+        owner
+      });
       for (const subject of subjectTargets) {
         let page = session.page;
         let notices = [];
@@ -1860,7 +1867,12 @@ async function runNoticeCollection(options = {}) {
           } else {
             await saveCookies(session.context).catch(() => {});
             await session.context.close().catch(() => {});
-            session = await ensureAuthenticatedSession({ acceptDownloads: true, allowAutoLogin });
+            session = await ensureAuthenticatedSession({
+              acceptDownloads: true,
+              allowAutoLogin,
+              profileKey,
+              owner
+            });
             page = session.page;
             try {
               notices = await collectNewNoticesForSubject(page, subject, historyMap, {
