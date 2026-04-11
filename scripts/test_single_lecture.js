@@ -1,6 +1,7 @@
 const path = require("path");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "..", "modules", "config_loader.js"));
+const { resolveSettingsPath } = require(path.join(__dirname, "..", "modules", "profile_manager.js"));
 const {
   SessionExpiredError,
   clickLectureButton,
@@ -15,8 +16,7 @@ const {
   waitForPlaybackStart
 } = require(path.join(__dirname, "play_lectures.js"));
 
-const projectRoot = path.resolve(__dirname, "..");
-const screenshotDir = path.join(projectRoot, settings.browser.screenshot_dir);
+const screenshotDir = resolveSettingsPath(settings.browser.screenshot_dir);
 
 function parseArgs(argv) {
   const args = {};
