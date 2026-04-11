@@ -3,9 +3,9 @@ const path = require("path");
 
 const { Client } = require("@notionhq/client");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
-const projectRoot = path.resolve(__dirname, "..");
-const telegramSendLogPath = path.join(projectRoot, "data", "logs", "telegram_sends.jsonl");
+const settings = require(path.join(__dirname, "config_loader.js"));
+const { resolveDataFile } = require(path.join(__dirname, "profile_manager.js"));
+const telegramSendLogPath = resolveDataFile("logs/telegram_sends.jsonl");
 const DEFAULT_NOTION_TIMEOUT_MS = Number(settings.notion?.request_timeout_ms || 120000);
 const DEFAULT_NOTION_REQUEST_INTERVAL_MS = Number(settings.notion?.request_interval_ms || 350);
 

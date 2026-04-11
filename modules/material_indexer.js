@@ -4,8 +4,9 @@ const crypto = require("crypto");
 const { promisify } = require("util");
 const { execFile } = require("child_process");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "config_loader.js"));
 const noteGenerator = require(path.join(__dirname, "note_generator.js"));
+const { resolveSettingsPath } = require(path.join(__dirname, "profile_manager.js"));
 
 const execFileAsync = promisify(execFile);
 const projectRoot = path.resolve(__dirname, "..");
@@ -102,7 +103,7 @@ function buildMaterialKey(material = {}) {
 function getMaterialDirectories(material = {}) {
   const config = getMaterialConfig();
   const materialKey = material.material_key || buildMaterialKey(material);
-  const materialRoot = path.resolve(projectRoot, config.rootDir, material.subject_id || "unknown", materialKey);
+  const materialRoot = path.join(resolveSettingsPath(config.rootDir), material.subject_id || "unknown", materialKey);
   return {
     materialKey,
     materialRoot,

@@ -4,9 +4,10 @@ const crypto = require("crypto");
 const { promisify } = require("util");
 const { execFile } = require("child_process");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "config_loader.js"));
 const noteGenerator = require(path.join(__dirname, "note_generator.js"));
 const driveUploader = require(path.join(__dirname, "drive_uploader.js"));
+const { resolveSettingsPath } = require(path.join(__dirname, "profile_manager.js"));
 
 const execFileAsync = promisify(execFile);
 const projectRoot = path.resolve(__dirname, "..");
@@ -62,9 +63,7 @@ function resolveAttachmentPath(relativeOrAbsolutePath) {
   if (!relativeOrAbsolutePath) {
     return null;
   }
-  return path.isAbsolute(relativeOrAbsolutePath)
-    ? relativeOrAbsolutePath
-    : path.resolve(projectRoot, relativeOrAbsolutePath);
+  return resolveSettingsPath(relativeOrAbsolutePath);
 }
 
 function detectMimeType(fileName) {
@@ -98,7 +97,7 @@ function buildNoticeKey(notice = {}) {
 function getNoticeDirectories(notice = {}) {
   const config = getAttachmentConfig();
   const noticeKey = notice.notice_key || buildNoticeKey(notice);
-  const noticeRoot = path.resolve(projectRoot, config.rootDir, notice.subject_id || "unknown", noticeKey);
+  const noticeRoot = path.join(resolveSettingsPath(config.rootDir), notice.subject_id || "unknown", noticeKey);
   return {
     noticeKey,
     noticeRoot,

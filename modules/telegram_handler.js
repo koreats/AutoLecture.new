@@ -2,10 +2,10 @@ const fs = require("fs/promises");
 const path = require("path");
 const TelegramBot = require("node-telegram-bot-api");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "config_loader.js"));
+const { resolveDataFile } = require(path.join(__dirname, "profile_manager.js"));
 
-const projectRoot = path.resolve(__dirname, "..");
-const telegramSendLogPath = path.join(projectRoot, "data", "logs", "telegram_sends.jsonl");
+const telegramSendLogPath = resolveDataFile("logs/telegram_sends.jsonl");
 
 let sendBot;
 
