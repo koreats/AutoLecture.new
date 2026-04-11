@@ -18,6 +18,7 @@ USER.md
 client_secret_*.json
 config/settings.json
 config/google_credentials.json
+config/integrations.local.json
 
 # Generated runtime data
 data/

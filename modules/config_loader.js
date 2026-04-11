@@ -6,6 +6,7 @@ const configDir = path.join(projectRoot, "config");
 const profilesRoot = path.join(projectRoot, "profiles");
 const settingsPath = path.join(configDir, "settings.json");
 const activeProfilePath = path.join(configDir, "active_profile.json");
+const integrationsLocalPath = path.join(configDir, "integrations.local.json");
 const defaultActiveProfile = Object.freeze({
   active_profile_id: "default",
   data_layout: "flat"
@@ -104,6 +105,7 @@ function buildConfig() {
   applySections(mergedConfig, readJsonOptional(path.join(configDir, "integrations.json")), sectionGroups.integrations);
   applySections(mergedConfig, readJsonOptional(path.join(profileDir, "identity.json")), sectionGroups.identity);
   applySections(mergedConfig, readJsonOptional(path.join(profileDir, "integrations.json")), sectionGroups.integrations);
+  applySections(mergedConfig, readJsonOptional(integrationsLocalPath), sectionGroups.integrations);
 
   return mergedConfig;
 }

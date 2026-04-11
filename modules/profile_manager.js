@@ -9,6 +9,7 @@ const settingsPath = path.join(configDir, "settings.json");
 const activeProfilePath = path.join(configDir, "active_profile.json");
 const configIdentityPath = path.join(configDir, "identity.json");
 const configIntegrationsPath = path.join(configDir, "integrations.json");
+const configIntegrationsLocalPath = path.join(configDir, "integrations.local.json");
 const defaultActiveProfile = Object.freeze({
   active_profile_id: "default",
   data_layout: "flat"
@@ -258,6 +259,7 @@ function getProfileConfig(profileId = getActiveProfileId()) {
   applySections(result, integrationSections, settings);
   applySections(result, integrationSections, readJsonOptional(configIntegrationsPath));
   applySections(result, integrationSections, readJsonOptional(profileIntegrationsPath));
+  applySections(result, integrationSections, readJsonOptional(configIntegrationsLocalPath));
 
   return result;
 }
@@ -327,6 +329,7 @@ function validateProfileFiles(profileId = getActiveProfileId()) {
   const activeProfile = getActiveProfile();
   const identityPath = normalizedProfileId === "default" ? getIdentityPath("default") : getIdentityPath(normalizedProfileId);
   const integrationsPath = normalizedProfileId === "default" ? getIntegrationsPath("default") : getIntegrationsPath(normalizedProfileId);
+  const effectiveConfig = getProfileConfig(normalizedProfileId);
   const results = [];
 
   const push = (ok, label, detail = "") => results.push({ ok, label, detail });
@@ -342,11 +345,11 @@ function validateProfileFiles(profileId = getActiveProfileId()) {
   }
 
   try {
-    const integrations = readJsonRequired(integrationsPath);
+    readJsonRequired(integrationsPath);
     push(true, "integrations.json exists and valid");
-    push(Boolean(integrations.telegram?.bot_token), `telegram.bot_token: ${integrations.telegram?.bot_token ? "set" : "missing"}`);
-    push(Boolean(integrations.notion?.integration_token), `notion.integration_token: ${integrations.notion?.integration_token ? "set" : "missing"}`);
-    push(Boolean(integrations.google_calendar?.calendar_id), `google_calendar.calendar_id: ${integrations.google_calendar?.calendar_id ? "set" : "missing"}`);
+    push(Boolean(effectiveConfig.telegram?.bot_token), `telegram.bot_token: ${effectiveConfig.telegram?.bot_token ? "set" : "missing"}`);
+    push(Boolean(effectiveConfig.notion?.integration_token), `notion.integration_token: ${effectiveConfig.notion?.integration_token ? "set" : "missing"}`);
+    push(Boolean(effectiveConfig.google_calendar?.calendar_id), `google_calendar.calendar_id: ${effectiveConfig.google_calendar?.calendar_id ? "set" : "missing"}`);
   } catch (error) {
     push(false, "integrations.json exists and valid", error.message);
   }
