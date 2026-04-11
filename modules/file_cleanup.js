@@ -1,11 +1,11 @@
 const fs = require("fs/promises");
 const path = require("path");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "config_loader.js"));
+const { resolveDataDir, resolveSettingsPath } = require(path.join(__dirname, "profile_manager.js"));
 
-const projectRoot = path.resolve(__dirname, "..");
-const audioRoot = path.join(projectRoot, settings.whisper.audio_dir);
-const tempRoot = path.join(projectRoot, "data", "temp");
+const audioRoot = resolveSettingsPath(settings.whisper.audio_dir);
+const tempRoot = resolveDataDir("temp");
 const MANAGED_TEMP_SUBDIRS = ["extract_text"];
 
 function weekDir(weekNo) {

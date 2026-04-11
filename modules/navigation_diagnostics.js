@@ -2,9 +2,10 @@ const fs = require("fs/promises");
 const path = require("path");
 
 const selectors = require(path.join(__dirname, "..", "config", "selectors.json"));
+const { resolveDataDir } = require(path.join(__dirname, "profile_manager.js"));
 
 const projectRoot = path.resolve(__dirname, "..");
-const diagnosticsLogDir = path.join(projectRoot, "data", "logs");
+const diagnosticsLogDir = resolveDataDir("logs");
 
 function formatDateStamp(date = new Date()) {
   return date.toISOString().slice(0, 10);

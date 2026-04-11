@@ -1,13 +1,13 @@
 const fs = require("fs/promises");
 const path = require("path");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "config_loader.js"));
 const selectors = require(path.join(__dirname, "..", "config", "selectors.json"));
 const { openSubjectLectureRoom } = require(path.join(__dirname, "..", "scripts", "play_lectures.js"));
+const { resolveDataDir, resolveDataFile } = require(path.join(__dirname, "profile_manager.js"));
 
-const projectRoot = path.resolve(__dirname, "..");
-const scheduleDir = path.join(projectRoot, "data", "schedule");
-const fullSchedulePath = path.join(scheduleDir, "full_schedule.json");
+const scheduleDir = resolveDataDir("schedule");
+const fullSchedulePath = resolveDataFile("schedule/full_schedule.json");
 const syllabusPath = "/atnlcSubj/atnlcApe/list";
 const koreaOffset = "+09:00";
 

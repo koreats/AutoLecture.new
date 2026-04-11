@@ -1,8 +1,8 @@
 const fs = require("fs/promises");
 const path = require("path");
+const { resolveDataDir } = require(path.join(__dirname, "profile_manager.js"));
 
-const projectRoot = path.resolve(__dirname, "..");
-const browserProfilesRoot = path.join(projectRoot, "data", "browser_profiles");
+const browserProfilesRoot = resolveDataDir("browser_profiles");
 
 function getLockPath(profileKey) {
   return path.join(browserProfilesRoot, `${profileKey}.lock`);
