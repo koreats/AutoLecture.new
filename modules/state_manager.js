@@ -1,15 +1,14 @@
 const fs = require("fs/promises");
 const path = require("path");
+const config = require(path.join(__dirname, "config_loader.js"));
+const { resolveDataFile } = require(path.join(__dirname, "profile_manager.js"));
 
-const projectRoot = path.resolve(__dirname, "..");
-const settingsPath = path.join(projectRoot, "config", "settings.json");
-const statePath = path.join(projectRoot, "data", "state.json");
+const statePath = resolveDataFile("state.json");
 let mutationChain = Promise.resolve();
 
 function loadSettings() {
   try {
-    delete require.cache[require.resolve(settingsPath)];
-    return require(settingsPath);
+    return config.reload();
   } catch (error) {
     return {};
   }
@@ -27,6 +26,16 @@ function createDefaultState() {
     updated_at: new Date().toISOString(),
     lanes: null
   };
+}
+
+function resolveWeekNumber(...candidates) {
+  for (const candidate of candidates) {
+    const numeric = Number(candidate);
+    if (Number.isFinite(numeric) && numeric > 0) {
+      return numeric;
+    }
+  }
+  return null;
 }
 
 async function ensureParentDir(filePath) {
@@ -139,6 +148,12 @@ async function reset() {
   return enqueueMutation(() => writeState(createDefaultState()));
 }
 
+async function getCurrentWeek(preferredWeek = null) {
+  const current = await load();
+  const settings = loadSettings();
+  return resolveWeekNumber(preferredWeek, current.current_week, settings.course?.current_week);
+}
+
 function getStatePath() {
   return statePath;
 }
@@ -146,9 +161,11 @@ function getStatePath() {
 module.exports = {
   addCompleted,
   createDefaultState,
+  getCurrentWeek,
   getStatePath,
   load,
   reset,
+  resolveWeekNumber,
   save,
   update,
   updateLane

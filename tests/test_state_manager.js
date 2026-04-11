@@ -71,6 +71,16 @@ test("update merges patch into existing state", { concurrency: false }, async ()
   assert.equal(state.status, "idle");
 });
 
+test("getCurrentWeek prefers explicit week then state", { concurrency: false }, async () => {
+  await stateManager.save({
+    ...stateManager.createDefaultState(),
+    current_week: 11
+  });
+
+  assert.equal(await stateManager.getCurrentWeek(), 11);
+  assert.equal(await stateManager.getCurrentWeek(3), 3);
+});
+
 test("addCompleted appends to completed array", { concurrency: false }, async () => {
   await stateManager.save(stateManager.createDefaultState());
   await stateManager.addCompleted({ subject: "테스트", lecture: 1 });
