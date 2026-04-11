@@ -4,7 +4,9 @@ const readline = require("readline");
 const { chromium } = require("playwright");
 
 const projectRoot = path.resolve(__dirname, "..");
-const settings = require(path.join(projectRoot, "config", "settings.json"));
+const settings = require(path.join(projectRoot, "modules", "config_loader.js"));
+const stateManager = require(path.join(projectRoot, "modules", "state_manager.js"));
+const { resolveSettingsPath } = require(path.join(projectRoot, "modules", "profile_manager.js"));
 
 const investigationDir = path.join(projectRoot, "data", "investigation");
 const selectorsPath = path.join(projectRoot, "config", "selectors.json");
@@ -367,6 +369,7 @@ async function collectPortalNoticeRows(page) {
 }
 
 async function collectDashboardCourseCards(page) {
+  const currentWeek = await stateManager.getCurrentWeek();
   return page.evaluate((currentWeek) => {
     return Array.from(document.querySelectorAll(".contBox[data-cose-cd]")).map((box, index) => {
       const courseCode = box.getAttribute("data-cose-cd") || "";
@@ -412,7 +415,7 @@ async function collectDashboardCourseCards(page) {
         html: box.outerHTML.slice(0, 4000)
       };
     });
-  }, String(settings.course.current_week));
+  }, String(currentWeek));
 }
 
 async function updateSelectors(patch) {
@@ -3004,7 +3007,7 @@ async function main() {
   await ensureDir(htmlDir);
   const targetSubject = getTargetSubject();
 
-  const context = await chromium.launchPersistentContext(projectPath(settings.browser.profile_dir), {
+  const context = await chromium.launchPersistentContext(resolveSettingsPath(settings.browser.profile_dir), {
     headless: settings.browser.headless,
     viewport: {
       width: settings.browser.viewport_width,

@@ -1,7 +1,7 @@
 const fs = require("fs/promises");
 const path = require("path");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "..", "modules", "config_loader.js"));
 const reportGenerator = require(path.join(__dirname, "..", "modules", "report_generator.js"));
 
 const projectRoot = path.resolve(__dirname, "..");
