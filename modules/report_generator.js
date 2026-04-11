@@ -2,11 +2,12 @@ const fs = require("fs/promises");
 const path = require("path");
 const crypto = require("crypto");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "config_loader.js"));
 const subjectContexts = require(path.join(__dirname, "..", "config", "subject_context.json"));
 const noteGenerator = require(path.join(__dirname, "note_generator.js"));
 const telegram = require(path.join(__dirname, "telegram_handler.js"));
 const { writeReportDocx } = require(path.join(__dirname, "report_template.js"));
+const { resolveDataFile, resolveSettingsPath } = require(path.join(__dirname, "profile_manager.js"));
 const { promisify } = require("util");
 const { execFile } = require("child_process");
 
@@ -137,8 +138,8 @@ function getSubjectContext(subjectId) {
 }
 
 async function inferProfessorName(subjectId) {
-  const noticesHistoryPath = path.resolve(projectRoot, "data", "notices_history.json");
-  const materialsHistoryPath = path.resolve(projectRoot, settings.materials?.history_file || "data/materials_history.json");
+  const noticesHistoryPath = resolveDataFile("notices_history.json");
+  const materialsHistoryPath = resolveSettingsPath(settings.materials?.history_file || "data/materials_history.json");
   const [noticeHistory, materialHistory] = await Promise.all([
     readJson(noticesHistoryPath, { processed_notices: [] }),
     readJson(materialsHistoryPath, { processed_materials: [] })
@@ -194,7 +195,7 @@ async function resolveMetadataDefaults({ subjectId, subjectName, metadata = {} }
 
 function buildTopicCachePath(subjectId) {
   const config = getReportConfig();
-  return path.resolve(projectRoot, config.topic_cache_dir || "data/report_topics", `${subjectId}.json`);
+  return path.join(resolveSettingsPath(config.topic_cache_dir || "data/report_topics"), `${subjectId}.json`);
 }
 
 function isReportTypeNotice(notice = {}) {
@@ -510,8 +511,8 @@ function buildAssignmentBrief(notice = {}) {
 
 function buildRunPaths(subjectId, runId) {
   const config = getReportConfig();
-  const draftRoot = path.resolve(projectRoot, config.draft_root_dir || "data/report_drafts", subjectId, runId);
-  const researchRoot = path.resolve(projectRoot, config.research_root_dir || "data/report_research", subjectId, runId);
+  const draftRoot = path.join(resolveSettingsPath(config.draft_root_dir || "data/report_drafts"), subjectId, runId);
+  const researchRoot = path.join(resolveSettingsPath(config.research_root_dir || "data/report_research"), subjectId, runId);
   return {
     draftRoot,
     researchRoot,
@@ -611,7 +612,7 @@ async function collectNoteSources(subjectId) {
 }
 
 async function collectMaterialSources(subjectId) {
-  const materialsHistoryPath = path.resolve(projectRoot, settings.materials?.history_file || "data/materials_history.json");
+  const materialsHistoryPath = resolveSettingsPath(settings.materials?.history_file || "data/materials_history.json");
   const history = await readJson(materialsHistoryPath, { processed_materials: [] });
   return (history.processed_materials || [])
     .filter((material) => material.subject_id === subjectId)

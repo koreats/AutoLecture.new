@@ -1,9 +1,9 @@
 const fs = require("fs/promises");
 const path = require("path");
+const { resolveDataDir } = require(path.join(__dirname, "..", "modules", "profile_manager.js"));
 
-const projectRoot = path.resolve(__dirname, "..");
-const transcriptRoot = path.join(projectRoot, "data", "transcripts");
-const noteRoot = path.join(projectRoot, "data", "notes");
+const transcriptRoot = resolveDataDir("transcripts");
+const noteRoot = resolveDataDir("notes");
 
 async function collectFiles(rootDir, extension) {
   const results = [];

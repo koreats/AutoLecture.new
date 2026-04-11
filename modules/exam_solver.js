@@ -4,10 +4,11 @@ const crypto = require("crypto");
 const { promisify } = require("util");
 const { execFile } = require("child_process");
 
-const settings = require(path.join(__dirname, "..", "config", "settings.json"));
+const settings = require(path.join(__dirname, "config_loader.js"));
 const noteGenerator = require(path.join(__dirname, "note_generator.js"));
 const { loadMaterialsHistory } = require(path.join(__dirname, "..", "scripts", "collect_materials.js"));
 const { loadNoticesHistory } = require(path.join(__dirname, "..", "scripts", "collect_notices.js"));
+const { resolveDataDir, resolveSettingsPath } = require(path.join(__dirname, "profile_manager.js"));
 
 const execFileAsync = promisify(execFile);
 const projectRoot = path.resolve(__dirname, "..");
@@ -143,7 +144,7 @@ function buildSessionId(subjectId, label = "exam") {
 
 function buildSessionPaths(sessionId) {
   const config = getExamConfig();
-  const sessionRoot = path.resolve(projectRoot, config.sessionRootDir, sessionId);
+  const sessionRoot = path.join(resolveSettingsPath(config.sessionRootDir), sessionId);
   return {
     sessionRoot,
     statePath: path.join(sessionRoot, "state.json"),
@@ -430,7 +431,7 @@ function chunkText(text, chunkChars) {
 }
 
 async function buildNoteChunks(subjectId) {
-  const noteRoot = path.resolve(projectRoot, "data", "notes", subjectId);
+  const noteRoot = path.join(resolveDataDir("notes"), subjectId);
   const files = await walkFiles(noteRoot, [".md"]);
   const chunks = [];
   const chunkChars = getExamConfig().chunkChars;
