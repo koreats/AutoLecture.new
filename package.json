@@ -13,7 +13,14 @@
     "login": "node scripts/login.js",
     "orchestrator": "node modules/orchestrator.js",
     "orchestrator:dry-run": "node modules/orchestrator.js --dry-run=true",
-    "schedule": "node modules/orchestrator.js --schedule=true"
+    "schedule": "node modules/orchestrator.js --schedule=true",
+    "profile:list": "node scripts/profile_cli.js list",
+    "profile:create": "node scripts/profile_cli.js create",
+    "profile:switch": "node scripts/profile_cli.js switch",
+    "profile:validate": "node scripts/profile_cli.js validate",
+    "profile:detect": "node scripts/profile_cli.js detect",
+    "profile:delete": "node scripts/profile_cli.js delete",
+    "profile:migrate": "node scripts/profile_cli.js migrate"
   },
   "dependencies": {
     "@notionhq/client": "^5.12.0",
