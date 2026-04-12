@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="AutoLecture local dashboard for study progress, profiles, data layout, notices, materials, integrations, and system monitoring.">
+  <meta name="theme-color" content="#1a1b2e">
+  <title>AutoLecture Dashboard</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%93%9A%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div id="loading" aria-live="polite">
+    <div class="spinner"></div>
+    <p>대시보드 로딩 중...</p>
+  </div>
+  <div id="toast-root" aria-live="polite" aria-atomic="true"></div>
+  <div id="app">
+    <nav id="sidebar">
+      <div class="sidebar-header">
+        <h1>AutoLecture</h1>
+        <button id="sidebar-toggle" type="button" aria-label="메뉴 토글">☰</button>
+      </div>
+      <ul>
+        <li data-page="overview" class="active">📊 학습 현황</li>
+        <li data-page="profiles">👤 프로필</li>
+        <li data-page="data">📁 데이터</li>
+        <li data-page="notices">🔔 공지</li>
+        <li data-page="materials">📚 자료</li>
+        <li data-page="integrations">🔗 연동</li>
+        <li data-page="system">⚙️ 시스템</li>
+      </ul>
+    </nav>
+    <main id="content">
+      <div id="page-overview">Loading...</div>
+    </main>
+  </div>
+  <script src="/js/api.js"></script>
+  <script src="/js/components/overview.js"></script>
+  <script src="/js/components/profiles.js"></script>
+  <script src="/js/components/data.js"></script>
+  <script src="/js/components/notices.js"></script>
+  <script src="/js/components/materials.js"></script>
+  <script src="/js/components/integrations.js"></script>
+  <script src="/js/components/system.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>
