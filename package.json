@@ -5,6 +5,10 @@
   "private": true,
   "type": "commonjs",
   "scripts": {
+    "dashboard": "node dashboard/server.js",
+    "dashboard:dev": "node --watch dashboard/server.js",
+    "dashboard:open": "node dashboard/server.js --open",
+    "dashboard:test": "node --test dashboard/tests/test_server.js && node --test dashboard/tests/test_integration.js",
     "integrity:check": "node scripts/scheduler_integrity.js check",
     "integrity:snapshot": "node scripts/scheduler_integrity.js snapshot",
     "investigate": "node scripts/investigate_site.js",
